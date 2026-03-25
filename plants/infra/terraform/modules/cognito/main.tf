@@ -1,5 +1,5 @@
 resource "aws_cognito_user_pool" "main" {
-  name = "plantera-${var.environment}"
+  name = "${var.name_prefix}-${var.environment}"
 
   # Username configuration — use email as the primary sign-in
   username_attributes      = ["email"]
@@ -44,12 +44,12 @@ resource "aws_cognito_user_pool" "main" {
   }
 
   tags = {
-    Name = "plantera-${var.environment}-user-pool"
+    Name = "${var.name_prefix}-${var.environment}-user-pool"
   }
 }
 
 resource "aws_cognito_user_pool_client" "api" {
-  name         = "plantera-${var.environment}-api-client"
+  name         = "${var.name_prefix}-${var.environment}-api-client"
   user_pool_id = aws_cognito_user_pool.main.id
 
   explicit_auth_flows = [
@@ -62,9 +62,9 @@ resource "aws_cognito_user_pool_client" "api" {
   generate_secret = false
 
   # Token validity
-  access_token_validity  = 1   # hours
-  id_token_validity      = 1   # hours
-  refresh_token_validity = 30  # days
+  access_token_validity  = 1  # hours
+  id_token_validity      = 1  # hours
+  refresh_token_validity = 30 # days
 
   token_validity_units {
     access_token  = "hours"

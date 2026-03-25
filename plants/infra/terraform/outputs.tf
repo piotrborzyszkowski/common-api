@@ -1,26 +1,6 @@
 output "service_url" {
   description = "Public URL for the API service"
-  value       = "https://${var.service_subdomain}.${var.domain_name}"
-}
-
-output "dynamodb_main_table_name" {
-  description = "Main DynamoDB table name"
-  value       = module.dynamodb.main_table_name
-}
-
-output "dynamodb_main_table_arn" {
-  description = "Main DynamoDB table ARN"
-  value       = module.dynamodb.main_table_arn
-}
-
-output "dynamodb_ai_pending_table_name" {
-  description = "AI pending DynamoDB table name"
-  value       = module.dynamodb.ai_pending_table_name
-}
-
-output "dynamodb_ai_pending_table_arn" {
-  description = "AI pending DynamoDB table ARN"
-  value       = module.dynamodb.ai_pending_table_arn
+  value       = "http://${var.service_subdomain}.${var.domain_name}"
 }
 
 output "ecs_cluster_name" {
@@ -33,14 +13,46 @@ output "ecs_service_name" {
   value       = module.ecs.service_name
 }
 
-output "cognito_user_pool_id" {
-  description = "Cognito User Pool ID"
-  value       = module.cognito.user_pool_id
+# Plants outputs
+output "plants_dynamodb_main_table_name" {
+  value = module.plants_dynamodb.main_table_name
 }
 
-output "cognito_app_client_id" {
-  description = "Cognito App Client ID"
-  value       = module.cognito.app_client_id
+output "plants_dynamodb_ai_pending_table_name" {
+  value = module.plants_dynamodb.ai_pending_table_name
+}
+
+output "plants_cognito_user_pool_id" {
+  value = module.plants_cognito.user_pool_id
+}
+
+output "plants_cognito_app_client_id" {
+  value = module.plants_cognito.app_client_id
+}
+
+# Chores outputs
+output "chores_dynamodb_families_table_name" {
+  value = module.chores_dynamodb.families_table_name
+}
+
+output "chores_dynamodb_kids_table_name" {
+  value = module.chores_dynamodb.kids_table_name
+}
+
+output "chores_dynamodb_chores_table_name" {
+  value = module.chores_dynamodb.chores_table_name
+}
+
+output "chores_dynamodb_instances_table_name" {
+  value = module.chores_dynamodb.instances_table_name
+}
+
+output "chores_cognito_user_pool_id" {
+  value = module.chores_cognito.user_pool_id
+}
+
+output "chores_cognito_app_client_id" {
+  value = module.chores_cognito.app_client_id
 }
 
 output "vpc_id" {

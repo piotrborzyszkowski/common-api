@@ -29,29 +29,29 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(healthRoutes);
 
   // Register chore templates (no auth)
-  await app.register(templateRoutes, { prefix: '/api/v1' });
+  await app.register(templateRoutes, { prefix: '/v1' });
 
-  // Auth hook for all /api/v1 routes except templates
+  // Auth hook for all /v1 routes except templates
   app.addHook('onRequest', async (request, reply) => {
     const url = request.url;
 
     // Skip auth for health and templates
-    if (url === '/health' || url.startsWith('/api/v1/chore-templates')) {
+    if (url === '/health' || url.startsWith('/v1/chore-templates')) {
       return;
     }
 
-    // Apply auth to all other /api/v1 routes
-    if (url.startsWith('/api/v1')) {
+    // Apply auth to all other /v1 routes
+    if (url.startsWith('/v1')) {
       await cognitoAuthHook(request, reply);
     }
   });
 
-  // Register authenticated routes under /api/v1
-  await app.register(familyRoutes, { prefix: '/api/v1' });
-  await app.register(kidRoutes, { prefix: '/api/v1' });
-  await app.register(choreRoutes, { prefix: '/api/v1' });
-  await app.register(todayRoutes, { prefix: '/api/v1' });
-  await app.register(reportRoutes, { prefix: '/api/v1' });
+  // Register authenticated routes under /v1
+  await app.register(familyRoutes, { prefix: '/v1' });
+  await app.register(kidRoutes, { prefix: '/v1' });
+  await app.register(choreRoutes, { prefix: '/v1' });
+  await app.register(todayRoutes, { prefix: '/v1' });
+  await app.register(reportRoutes, { prefix: '/v1' });
 
   // Global error handler
   app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {

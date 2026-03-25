@@ -1,5 +1,5 @@
 resource "aws_ecs_cluster" "main" {
-  name = "plantera-${var.environment}"
+  name = "common-api-${var.environment}"
 
   setting {
     name  = "containerInsights"
@@ -7,7 +7,7 @@ resource "aws_ecs_cluster" "main" {
   }
 
   tags = {
-    Name = "plantera-${var.environment}-cluster"
+    Name = "common-api-${var.environment}-cluster"
   }
 }
 
@@ -24,16 +24,16 @@ resource "aws_ecs_cluster_capacity_providers" "main" {
 }
 
 resource "aws_cloudwatch_log_group" "ecs" {
-  name              = "/ecs/plantera-${var.environment}"
+  name              = "/ecs/common-api-${var.environment}"
   retention_in_days = 14
 
   tags = {
-    Name = "plantera-${var.environment}-logs"
+    Name = "common-api-${var.environment}-logs"
   }
 }
 
 resource "aws_iam_role" "ecs_execution" {
-  name = "plantera-${var.environment}-ecs-execution"
+  name = "common-api-${var.environment}-ecs-execution"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -53,7 +53,7 @@ resource "aws_iam_role_policy_attachment" "ecs_execution" {
 }
 
 resource "aws_iam_role" "ecs_task" {
-  name = "plantera-${var.environment}-ecs-task"
+  name = "common-api-${var.environment}-ecs-task"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -68,7 +68,7 @@ resource "aws_iam_role" "ecs_task" {
 }
 
 resource "aws_iam_role_policy" "ecs_task_dynamodb" {
-  name = "plantera-${var.environment}-dynamodb-access"
+  name = "common-api-${var.environment}-dynamodb-access"
   role = aws_iam_role.ecs_task.id
 
   policy = jsonencode({
@@ -87,17 +87,27 @@ resource "aws_iam_role_policy" "ecs_task_dynamodb" {
         "dynamodb:ConditionCheckItem",
       ]
       Resource = [
+        # Plants tables
         var.dynamodb_main_table_arn,
         "${var.dynamodb_main_table_arn}/index/*",
         var.dynamodb_ai_pending_table_arn,
         "${var.dynamodb_ai_pending_table_arn}/index/*",
+        # Chores tables
+        var.chores_dynamodb_families_table_arn,
+        "${var.chores_dynamodb_families_table_arn}/index/*",
+        var.chores_dynamodb_kids_table_arn,
+        "${var.chores_dynamodb_kids_table_arn}/index/*",
+        var.chores_dynamodb_chores_table_arn,
+        "${var.chores_dynamodb_chores_table_arn}/index/*",
+        var.chores_dynamodb_instances_table_arn,
+        "${var.chores_dynamodb_instances_table_arn}/index/*",
       ]
     }]
   })
 }
 
 resource "aws_iam_role_policy" "ecs_task_ssm" {
-  name = "plantera-${var.environment}-ssm-access"
+  name = "common-api-${var.environment}-ssm-access"
   role = aws_iam_role.ecs_task.id
 
   policy = jsonencode({
@@ -109,13 +119,24 @@ resource "aws_iam_role_policy" "ecs_task_ssm" {
         "ssm:GetParameters",
         "ssm:GetParametersByPath",
       ]
-      Resource = "arn:aws:ssm:${var.aws_region}:*:parameter/plantera/${var.environment}/*"
+      Resource = "arn:aws:ssm:${var.aws_region}:*:parameter/common-api/${var.environment}/*"
     }]
   })
 }
 
+locals {
+  log_config = {
+    logDriver = "awslogs"
+    options = {
+      "awslogs-group"         = aws_cloudwatch_log_group.ecs.name
+      "awslogs-region"        = var.aws_region
+      "awslogs-stream-prefix" = "ecs"
+    }
+  }
+}
+
 resource "aws_ecs_task_definition" "app" {
-  family                   = "plantera-${var.environment}"
+  family                   = "common-api-${var.environment}"
   network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
   cpu                      = var.task_cpu
@@ -123,41 +144,70 @@ resource "aws_ecs_task_definition" "app" {
   execution_role_arn       = aws_iam_role.ecs_execution.arn
   task_role_arn            = aws_iam_role.ecs_task.arn
 
-  container_definitions = jsonencode([{
-    name      = "plantera-api"
-    image     = var.container_image
-    essential = true
+  container_definitions = jsonencode([
+    # nginx — public-facing router, depends on both api containers starting
+    {
+      name      = "nginx"
+      image     = var.nginx_container_image
+      essential = true
 
-    portMappings = [
-      { containerPort = 80, protocol = "tcp" },
-      { containerPort = 443, protocol = "tcp" },
-    ]
+      portMappings = [
+        { containerPort = 80, protocol = "tcp" }
+      ]
 
-    environment = [
-      { name = "NODE_ENV", value = var.environment },
-      { name = "PORT", value = "443" },
-      { name = "DOMAIN_NAME", value = var.domain_name },
-      { name = "AWS_REGION", value = var.aws_region },
-      { name = "DYNAMODB_MAIN_TABLE", value = var.dynamodb_main_table_name },
-      { name = "DYNAMODB_AI_PENDING_TABLE", value = var.dynamodb_ai_pending_table_name },
-      { name = "COGNITO_USER_POOL_ID", value = var.cognito_user_pool_id },
-      { name = "COGNITO_CLIENT_ID", value = var.cognito_client_id },
-      { name = "COGNITO_REGION", value = var.aws_region },
-    ]
+      dependsOn = [
+        { containerName = "plants-api", condition = "START" },
+        { containerName = "chores-api", condition = "START" },
+      ]
 
-    logConfiguration = {
-      logDriver = "awslogs"
-      options = {
-        "awslogs-group"         = aws_cloudwatch_log_group.ecs.name
-        "awslogs-region"        = var.aws_region
-        "awslogs-stream-prefix" = "ecs"
-      }
-    }
-  }])
+      logConfiguration = local.log_config
+    },
+
+    # plants-api — listens on port 3002
+    {
+      name      = "plants-api"
+      image     = var.plants_container_image
+      essential = true
+
+      environment = [
+        { name = "NODE_ENV", value = var.environment },
+        { name = "PORT", value = "3002" },
+        { name = "AWS_REGION", value = var.aws_region },
+        { name = "DYNAMODB_MAIN_TABLE", value = var.dynamodb_main_table_name },
+        { name = "DYNAMODB_AI_PENDING_TABLE", value = var.dynamodb_ai_pending_table_name },
+        { name = "COGNITO_USER_POOL_ID", value = var.plants_cognito_user_pool_id },
+        { name = "COGNITO_CLIENT_ID", value = var.plants_cognito_client_id },
+        { name = "COGNITO_REGION", value = var.aws_region },
+      ]
+
+      logConfiguration = local.log_config
+    },
+
+    # chores-api — listens on port 3001
+    {
+      name      = "chores-api"
+      image     = var.chores_container_image
+      essential = true
+
+      environment = [
+        { name = "NODE_ENV", value = var.environment },
+        { name = "PORT", value = "3001" },
+        { name = "AWS_REGION", value = var.aws_region },
+        { name = "COGNITO_USER_POOL_ID", value = var.chores_cognito_user_pool_id },
+        { name = "COGNITO_CLIENT_ID", value = var.chores_cognito_client_id },
+        { name = "DYNAMODB_TABLE_FAMILIES", value = var.chores_dynamodb_families_table_name },
+        { name = "DYNAMODB_TABLE_KIDS", value = var.chores_dynamodb_kids_table_name },
+        { name = "DYNAMODB_TABLE_CHORES", value = var.chores_dynamodb_chores_table_name },
+        { name = "DYNAMODB_TABLE_CHORE_INSTANCES", value = var.chores_dynamodb_instances_table_name },
+      ]
+
+      logConfiguration = local.log_config
+    },
+  ])
 }
 
 resource "aws_ecs_service" "app" {
-  name            = "plantera-${var.environment}-api"
+  name            = "common-api-${var.environment}"
   cluster         = aws_ecs_cluster.main.id
   task_definition = aws_ecs_task_definition.app.arn
   desired_count   = 1
