@@ -18,23 +18,24 @@ variable "security_group" {
   type = string
 }
 
-variable "container_image" {
-  type = string
-}
-
-variable "container_port" {
-  type    = number
-  default = 443
-}
-
 variable "task_cpu" {
   type    = number
-  default = 256
+  default = 512
 }
 
 variable "task_memory" {
   type    = number
-  default = 512
+  default = 1024
+}
+
+# nginx container
+variable "nginx_container_image" {
+  type = string
+}
+
+# plants-api container
+variable "plants_container_image" {
+  type = string
 }
 
 variable "dynamodb_main_table_arn" {
@@ -53,14 +54,59 @@ variable "dynamodb_ai_pending_table_name" {
   type = string
 }
 
-variable "cognito_user_pool_id" {
+variable "plants_cognito_user_pool_id" {
   type = string
 }
 
-variable "cognito_client_id" {
+variable "plants_cognito_client_id" {
   type = string
 }
 
 variable "domain_name" {
+  type = string
+}
+
+# chores-api container
+variable "chores_container_image" {
+  type = string
+}
+
+variable "chores_cognito_user_pool_id" {
+  type = string
+}
+
+variable "chores_cognito_client_id" {
+  type = string
+}
+
+variable "chores_dynamodb_families_table_name" {
+  type = string
+}
+
+variable "chores_dynamodb_families_table_arn" {
+  type = string
+}
+
+variable "chores_dynamodb_kids_table_name" {
+  type = string
+}
+
+variable "chores_dynamodb_kids_table_arn" {
+  type = string
+}
+
+variable "chores_dynamodb_chores_table_name" {
+  type = string
+}
+
+variable "chores_dynamodb_chores_table_arn" {
+  type = string
+}
+
+variable "chores_dynamodb_instances_table_name" {
+  type = string
+}
+
+variable "chores_dynamodb_instances_table_arn" {
   type = string
 }

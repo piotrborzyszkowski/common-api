@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region for all resources"
   type        = string
-  default     = "us-east-1"
+  default     = "eu-central-1"
 }
 
 variable "environment" {
@@ -11,14 +11,14 @@ variable "environment" {
 }
 
 variable "domain_name" {
-  description = "Root domain name (e.g. example.com)"
+  description = "Root domain name (e.g. nobssoftware.eu)"
   type        = string
 }
 
 variable "service_subdomain" {
-  description = "Subdomain for the API service"
+  description = "Subdomain for the API service (e.g. api → api.nobssoftware.eu)"
   type        = string
-  default     = "api-dev"
+  default     = "api"
 }
 
 variable "hosted_zone_id" {
@@ -27,44 +27,52 @@ variable "hosted_zone_id" {
   default     = ""
 }
 
-variable "container_image" {
-  description = "Docker image URI for the app container"
-  type        = string
-  default     = "plantera/api:latest"
-}
-
-variable "container_port" {
-  description = "Port the container listens on"
-  type        = number
-  default     = 443
-}
-
 variable "task_cpu" {
-  description = "Fargate task CPU units (256 = 0.25 vCPU)"
+  description = "Fargate task CPU units (512 = 0.5 vCPU)"
   type        = number
-  default     = 256
+  default     = 512
 }
 
 variable "task_memory" {
   description = "Fargate task memory in MB"
   type        = number
-  default     = 512
+  default     = 1024
 }
 
+# Container images
+variable "nginx_container_image" {
+  description = "Docker image URI for the nginx routing container"
+  type        = string
+  default     = "common-api/nginx:latest"
+}
+
+variable "plants_container_image" {
+  description = "Docker image URI for the plants-api container"
+  type        = string
+  default     = "common-api/plants:latest"
+}
+
+variable "chores_container_image" {
+  description = "Docker image URI for the chores-api container"
+  type        = string
+  default     = "common-api/chores:latest"
+}
+
+# Plants DynamoDB
 variable "dynamodb_main_table_name" {
-  description = "Name for the main DynamoDB table"
+  description = "Name for the plants main DynamoDB table"
   type        = string
   default     = "plantera_main"
 }
 
 variable "dynamodb_ai_pending_table_name" {
-  description = "Name for the AI pending results DynamoDB table"
+  description = "Name for the plants AI pending results DynamoDB table"
   type        = string
   default     = "plantera_ai_pending"
 }
 
 variable "dynamodb_gsi_definitions" {
-  description = "Optional GSI definitions for the main table"
+  description = "Optional GSI definitions for the plants main table"
   type = list(object({
     name            = string
     hash_key        = string
@@ -72,4 +80,29 @@ variable "dynamodb_gsi_definitions" {
     projection_type = optional(string, "ALL")
   }))
   default = []
+}
+
+# Chores DynamoDB
+variable "chores_families_table_name" {
+  description = "Name for the chores families DynamoDB table"
+  type        = string
+  default     = "chores_families"
+}
+
+variable "chores_kids_table_name" {
+  description = "Name for the chores kids DynamoDB table"
+  type        = string
+  default     = "chores_kids"
+}
+
+variable "chores_chores_table_name" {
+  description = "Name for the chores chores DynamoDB table"
+  type        = string
+  default     = "chores_chores"
+}
+
+variable "chores_instances_table_name" {
+  description = "Name for the chores instances DynamoDB table"
+  type        = string
+  default     = "chores_instances"
 }

@@ -5,43 +5,79 @@ module "networking" {
   aws_region  = var.aws_region
 }
 
-module "dynamodb" {
+module "plants_dynamodb" {
   source = "./modules/dynamodb"
 
-  environment            = var.environment
-  main_table_name        = var.dynamodb_main_table_name
-  ai_pending_table_name  = var.dynamodb_ai_pending_table_name
-  gsi_definitions        = var.dynamodb_gsi_definitions
+  environment           = var.environment
+  main_table_name       = var.dynamodb_main_table_name
+  ai_pending_table_name = var.dynamodb_ai_pending_table_name
+  gsi_definitions       = var.dynamodb_gsi_definitions
 }
 
-module "cognito" {
+module "chores_dynamodb" {
+  source = "./modules/chores_dynamodb"
+
+  environment          = var.environment
+  families_table_name  = var.chores_families_table_name
+  kids_table_name      = var.chores_kids_table_name
+  chores_table_name    = var.chores_chores_table_name
+  instances_table_name = var.chores_instances_table_name
+}
+
+module "plants_cognito" {
   source = "./modules/cognito"
 
   environment = var.environment
+  name_prefix = "plantera"
+}
+
+module "chores_cognito" {
+  source = "./modules/cognito"
+
+  environment = var.environment
+  name_prefix = "chores"
 }
 
 module "ecs" {
   source = "./modules/ecs"
 
-  environment     = var.environment
-  aws_region      = var.aws_region
-  vpc_id          = module.networking.vpc_id
-  public_subnets  = module.networking.public_subnet_ids
-  security_group  = module.networking.ecs_security_group_id
-  container_image = var.container_image
-  container_port  = var.container_port
-  task_cpu        = var.task_cpu
-  task_memory     = var.task_memory
+  environment    = var.environment
+  aws_region     = var.aws_region
+  vpc_id         = module.networking.vpc_id
+  public_subnets = module.networking.public_subnet_ids
+  security_group = module.networking.ecs_security_group_id
+  task_cpu       = var.task_cpu
+  task_memory    = var.task_memory
 
-  dynamodb_main_table_arn       = module.dynamodb.main_table_arn
-  dynamodb_ai_pending_table_arn = module.dynamodb.ai_pending_table_arn
+  nginx_container_image  = var.nginx_container_image
+  plants_container_image = var.plants_container_image
+  chores_container_image = var.chores_container_image
 
-  cognito_user_pool_id = module.cognito.user_pool_id
-  cognito_client_id    = module.cognito.app_client_id
-  domain_name          = "${var.service_subdomain}.${var.domain_name}"
+  domain_name = "${var.service_subdomain}.${var.domain_name}"
 
-  dynamodb_main_table_name       = module.dynamodb.main_table_name
-  dynamodb_ai_pending_table_name = module.dynamodb.ai_pending_table_name
+  # Plants DynamoDB
+  dynamodb_main_table_arn          = module.plants_dynamodb.main_table_arn
+  dynamodb_ai_pending_table_arn    = module.plants_dynamodb.ai_pending_table_arn
+  dynamodb_main_table_name         = module.plants_dynamodb.main_table_name
+  dynamodb_ai_pending_table_name   = module.plants_dynamodb.ai_pending_table_name
+
+  # Plants Cognito
+  plants_cognito_user_pool_id = module.plants_cognito.user_pool_id
+  plants_cognito_client_id    = module.plants_cognito.app_client_id
+
+  # Chores DynamoDB
+  chores_dynamodb_families_table_name  = module.chores_dynamodb.families_table_name
+  chores_dynamodb_families_table_arn   = module.chores_dynamodb.families_table_arn
+  chores_dynamodb_kids_table_name      = module.chores_dynamodb.kids_table_name
+  chores_dynamodb_kids_table_arn       = module.chores_dynamodb.kids_table_arn
+  chores_dynamodb_chores_table_name    = module.chores_dynamodb.chores_table_name
+  chores_dynamodb_chores_table_arn     = module.chores_dynamodb.chores_table_arn
+  chores_dynamodb_instances_table_name = module.chores_dynamodb.instances_table_name
+  chores_dynamodb_instances_table_arn  = module.chores_dynamodb.instances_table_arn
+
+  # Chores Cognito
+  chores_cognito_user_pool_id = module.chores_cognito.user_pool_id
+  chores_cognito_client_id    = module.chores_cognito.app_client_id
 }
 
 module "dns_lambda" {
