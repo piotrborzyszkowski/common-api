@@ -1,0 +1,11 @@
+aws_region        = "us-east-1"
+environment       = "dev"
+domain_name       = "example.com"
+service_subdomain = "api-dev"
+hosted_zone_id    = ""  # Leave empty to create a new hosted zone
+container_image   = "plantera/api:latest"
+task_cpu          = 256
+task_memory       = 512
+
+dynamodb_main_table_name       = "plantera_main"
+dynamodb_ai_pending_table_name = "plantera_ai_pending"

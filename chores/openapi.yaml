@@ -1,0 +1,728 @@
+openapi: 3.0.3
+info:
+  title: Kids Chores API
+  description: Backend API for the Kids Chores application
+  version: 0.1.0
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      operationId: healthCheck
+      tags: [Health]
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  version:
+                    type: string
+                    example: 0.1.0
+
+  /api/v1/chore-templates:
+    get:
+      summary: Get chore templates
+      operationId: getChoreTemplates
+      tags: [Templates]
+      security: []
+      responses:
+        '200':
+          description: List of chore templates
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChoreTemplate'
+
+  /api/v1/families:
+    post:
+      summary: Create a family
+      operationId: createFamily
+      tags: [Families]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [firstKid]
+              properties:
+                name:
+                  type: string
+                  description: Optional family name
+                firstKid:
+                  type: object
+                  required: [name, avatarKey]
+                  properties:
+                    name:
+                      type: string
+                    avatarKey:
+                      type: string
+      responses:
+        '201':
+          description: Family created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  familyId:
+                    type: string
+                    format: uuid
+                  kidId:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: User already has a family
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/families/self:
+    get:
+      summary: Get current user's family
+      operationId: getFamilySelf
+      tags: [Families]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Family info
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Family'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/kids:
+    get:
+      summary: List kids for the family
+      operationId: listKids
+      tags: [Kids]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of kids
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Kid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      summary: Create a kid
+      operationId: createKid
+      tags: [Kids]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, avatarKey]
+              properties:
+                name:
+                  type: string
+                avatarKey:
+                  type: string
+      responses:
+        '201':
+          description: Kid created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Kid'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/kids/{kidId}:
+    put:
+      summary: Update a kid
+      operationId: updateKid
+      tags: [Kids]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: kidId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                avatarKey:
+                  type: string
+                isActive:
+                  type: boolean
+      responses:
+        '200':
+          description: Kid updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      summary: Delete a kid
+      operationId: deleteKid
+      tags: [Kids]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: kidId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Kid deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/chores:
+    get:
+      summary: List chores for the family
+      operationId: listChores
+      tags: [Chores]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: active
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ['true', 'false']
+          description: Filter by active status
+      responses:
+        '200':
+          description: List of chores
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Chore'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      summary: Create a chore
+      operationId: createChore
+      tags: [Chores]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, assignedKidIds, schedule]
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                assignedKidIds:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                  minItems: 1
+                isMultiAssignee:
+                  type: boolean
+                  default: false
+                schedule:
+                  $ref: '#/components/schemas/ChoreSchedule'
+      responses:
+        '201':
+          description: Chore created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Chore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/chores/{choreId}:
+    put:
+      summary: Update a chore
+      operationId: updateChore
+      tags: [Chores]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: choreId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                assignedKidIds:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                isMultiAssignee:
+                  type: boolean
+                schedule:
+                  $ref: '#/components/schemas/ChoreSchedule'
+      responses:
+        '200':
+          description: Chore updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      summary: Delete a chore
+      operationId: deleteChore
+      tags: [Chores]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: choreId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Chore deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/today:
+    get:
+      summary: Get today's chore instances for a kid
+      operationId: getToday
+      tags: [Today]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: kidId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: date
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+          description: Defaults to today's date
+      responses:
+        '200':
+          description: Categorized chore instances
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TodayResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/instances/{instanceId}/complete:
+    post:
+      summary: Toggle completion of a single-assignee chore instance
+      operationId: completeInstance
+      tags: [Today]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: instanceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Updated chore instance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChoreInstance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/instances/{instanceId}/multi-complete:
+    post:
+      summary: Complete a multi-assignee chore instance
+      operationId: multiCompleteInstance
+      tags: [Today]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: instanceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doneByKidId]
+              properties:
+                doneByKidId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Updated chore instance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChoreInstance'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/reports/days:
+    get:
+      summary: Get day summaries for a kid
+      operationId: getDaySummaries
+      tags: [Reports]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: kidId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 14
+            minimum: 1
+            maximum: 90
+      responses:
+        '200':
+          description: Day summaries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DaySummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Cognito access token
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        statusCode:
+          type: integer
+
+    Family:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        ownerId:
+          type: string
+
+    Parent:
+      type: object
+      properties:
+        userId:
+          type: string
+        familyId:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        createdAt:
+          type: string
+          format: date-time
+
+    Kid:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        familyId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        avatarKey:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        isActive:
+          type: boolean
+
+    ChoreSchedule:
+      type: object
+      required: [frequency, reminderTimes, startDate, isActive]
+      properties:
+        frequency:
+          type: string
+          enum: [daily, weekdays, weekends, custom]
+        customDays:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+          description: Days of week (0=Sun, 6=Sat). Required when frequency is custom.
+        reminderTimes:
+          type: array
+          items:
+            type: string
+            pattern: '^\d{2}:\d{2}$'
+          description: Times in HH:MM format
+        startDate:
+          type: string
+          format: date
+        isActive:
+          type: boolean
+
+    Chore:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        familyId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        assignedKidIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        isMultiAssignee:
+          type: boolean
+        schedule:
+          $ref: '#/components/schemas/ChoreSchedule'
+        createdAt:
+          type: string
+          format: date-time
+
+    ChoreInstance:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        familyId:
+          type: string
+          format: uuid
+        choreId:
+          type: string
+          format: uuid
+        kidId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+        scheduledTime:
+          type: string
+          pattern: '^\d{2}:\d{2}$'
+        status:
+          type: string
+          enum: [pending, done, skipped]
+        doneByKidId:
+          type: string
+          format: uuid
+        completedAt:
+          type: string
+          format: date-time
+
+    TodayResponse:
+      type: object
+      properties:
+        overdue:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChoreInstance'
+        dueNow:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChoreInstance'
+        laterToday:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChoreInstance'
+
+    DaySummary:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+        total:
+          type: integer
+        completed:
+          type: integer
+        percentage:
+          type: integer
+          minimum: 0
+          maximum: 100
+
+    ChoreTemplate:
+      type: object
+      properties:
+        name:
+          type: string
+        category:
+          type: string
+        defaultTime:
+          type: string
+          pattern: '^\d{2}:\d{2}$'
+        defaultFrequency:
+          type: string
+          enum: [daily, weekdays, weekends, custom]
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
