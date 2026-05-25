@@ -5,12 +5,14 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 cd "${TF_DIR}"
-ecr_urls_json="$(terraform output -json ecr_repository_urls 2>/dev/null || echo '{}')"
-[[ "${ecr_urls_json}" == "{}" ]] && die "no ECR outputs found — run 10-bootstrap.sh first"
+ecr_urls_json="$(terraform output -json ecr_repository_urls 2>/dev/null || echo 'null')"
+case "${ecr_urls_json}" in
+  ''|'null'|'{}') die "no ECR outputs found — run 10-bootstrap.sh first" ;;
+esac
 
-nginx_repo="$(echo "${ecr_urls_json}"  | jq -r .nginx)"
-plants_repo="$(echo "${ecr_urls_json}" | jq -r .plants)"
-chores_repo="$(echo "${ecr_urls_json}" | jq -r .chores)"
+nginx_repo="$(echo "${ecr_urls_json}"  | jq -er .nginx)"  || die "ECR output missing .nginx"
+plants_repo="$(echo "${ecr_urls_json}" | jq -er .plants)" || die "ECR output missing .plants"
+chores_repo="$(echo "${ecr_urls_json}" | jq -er .chores)" || die "ECR output missing .chores"
 
 registry="$(ecr_registry)"
 log "Logging in to ${registry}..."

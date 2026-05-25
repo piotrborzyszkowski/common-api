@@ -102,9 +102,10 @@ want shared/locked state, uncomment the `backend "s3"` block in
 DynamoDB lock table:
 
 ```bash
-aws s3api create-bucket --bucket common-api-tfstate-$(aws sts get-caller-identity --query Account --output text) \
-  --region us-east-1
-aws s3api put-bucket-versioning --bucket common-api-tfstate-... --versioning-configuration Status=Enabled
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+BUCKET="common-api-tfstate-${ACCOUNT_ID}"
+aws s3api create-bucket --bucket "${BUCKET}" --region us-east-1
+aws s3api put-bucket-versioning --bucket "${BUCKET}" --versioning-configuration Status=Enabled
 aws dynamodb create-table --table-name common-api-tflock \
   --attribute-definitions AttributeName=LockID,AttributeType=S \
   --key-schema AttributeName=LockID,KeyType=HASH \

@@ -149,3 +149,6 @@ crash.log
 crash.*.log
 # zipped lambda artifacts produced by archive_file
 plants/infra/terraform/modules/dns_lambda/*.zip
+
+# Per-deploy artifacts written by scripts/deploy/
+scripts/deploy/.image-uris

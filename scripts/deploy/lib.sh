@@ -9,7 +9,22 @@ TF_DIR="${REPO_ROOT}/plants/infra/terraform"
 # Defaults — override by exporting before running a script.
 : "${AWS_REGION:=us-east-1}"
 : "${ENVIRONMENT:=dev}"
-: "${IMAGE_TAG:=$(cd "${REPO_ROOT}" && git rev-parse --short HEAD 2>/dev/null || date -u +%Y%m%d%H%M%S)}"
+_default_tag() {
+  cd "${REPO_ROOT}" || return
+  local sha
+  if sha="$(git rev-parse --short HEAD 2>/dev/null)"; then
+    # Append -dirty when the tree has uncommitted changes so successive deploys
+    # from a dirty tree don't all push to the same tag.
+    if ! git diff --quiet HEAD -- 2>/dev/null; then
+      echo "${sha}-dirty-$(date -u +%H%M%S)"
+    else
+      echo "${sha}"
+    fi
+  else
+    date -u +%Y%m%d%H%M%S
+  fi
+}
+: "${IMAGE_TAG:=$(_default_tag)}"
 
 export AWS_REGION ENVIRONMENT IMAGE_TAG
 

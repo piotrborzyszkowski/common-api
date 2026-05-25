@@ -33,9 +33,11 @@ log "Endpoint: ${endpoint}"
 check() {
   local path="$1" expect="$2"
   local url="${endpoint}${path}"
-  local code body
-  body="$(curl -fsS -m 10 -o /tmp/verify.out -w '%{http_code}' "${url}" || echo "000")"
-  code="${body}"
+  local code
+  # curl -w '%{http_code}' always writes a code (000 for connect/DNS/timeout failures).
+  # No -f, no `|| echo`: -f hides the body AND mangles the output via ||.
+  code="$(curl -sS -m 10 -o /tmp/verify.out -w '%{http_code}' "${url}" 2>/dev/null || true)"
+  [[ -z "${code}" ]] && code="000"
   if [[ "${code}" == "${expect}" ]]; then
     log "  OK   ${path} -> ${code}"
     head -c 200 /tmp/verify.out; echo
