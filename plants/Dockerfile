@@ -25,8 +25,9 @@ RUN chown -R appuser:appuser /app
 
 USER appuser
 
-EXPOSE 3000
+EXPOSE 3002
 
 ENV NODE_ENV=production
+ENV PORT=3002
 
 CMD ["node", "dist/server.js"]
