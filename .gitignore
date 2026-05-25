@@ -137,3 +137,15 @@ dist
 # Vite logs files
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# Terraform
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.backup
+*.tfstate.*
+terraform.tfvars
+crash.log
+crash.*.log
+# zipped lambda artifacts produced by archive_file
+plants/infra/terraform/modules/dns_lambda/*.zip

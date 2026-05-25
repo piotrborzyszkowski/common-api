@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region for all resources"
   type        = string
-  default     = "eu-central-1"
+  default     = "us-east-1"
 }
 
 variable "environment" {
@@ -11,8 +11,9 @@ variable "environment" {
 }
 
 variable "domain_name" {
-  description = "Root domain name (e.g. nobssoftware.eu)"
+  description = "Root domain name (e.g. nobssoftware.eu). Leave empty to skip Route 53/DNS setup and reach the service via the task's public IP."
   type        = string
+  default     = ""
 }
 
 variable "service_subdomain" {
