@@ -98,3 +98,16 @@ module "dns_lambda" {
   ecs_cluster_arn   = module.ecs.cluster_arn
   ecs_service_name  = module.ecs.service_name
 }
+
+# CloudFront in front of the dynamic-IP origin gives us HTTPS + a stable
+# customer-facing domain (api.<root>) decoupled from the task's restart-time IP.
+module "cloudfront" {
+  source = "./modules/cloudfront"
+  count  = var.domain_name == "" ? 0 : 1
+
+  environment      = var.environment
+  domain_name      = var.domain_name
+  cdn_subdomain    = var.cdn_subdomain
+  origin_subdomain = var.service_subdomain
+  hosted_zone_id   = module.dns_lambda[0].hosted_zone_id
+}

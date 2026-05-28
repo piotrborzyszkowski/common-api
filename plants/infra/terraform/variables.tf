@@ -17,7 +17,13 @@ variable "domain_name" {
 }
 
 variable "service_subdomain" {
-  description = "Subdomain for the API service (e.g. api → api.nobssoftware.eu)"
+  description = "Subdomain for the dynamic HTTP origin record (DNS-Lambda-managed). CloudFront uses this as its origin."
+  type        = string
+  default     = "api-dev"
+}
+
+variable "cdn_subdomain" {
+  description = "Subdomain for the public HTTPS endpoint served by CloudFront (e.g. api → api.nobssoftware.eu)"
   type        = string
   default     = "api"
 }

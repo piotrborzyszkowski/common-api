@@ -8,7 +8,8 @@ for updates afterwards.
 
 ```mermaid
 flowchart LR
-    user[Public client] -->|HTTP :80| eni[Fargate task<br/>public ENI]
+    user[Public client] -->|HTTPS :443| cf[CloudFront<br/>api.nobssoftware.eu]
+    cf -->|HTTP :80| eni[Fargate task<br/>public ENI<br/>api-dev.nobssoftware.eu]
     subgraph task[Single ECS Fargate Spot task]
         nginx[nginx :80<br/>/plants/* /chores/* /health]
         plants[plants-api :3002<br/>Express + AWS SDK]
@@ -22,12 +23,14 @@ flowchart LR
     plants -->|JWT verify| cogp[Cognito<br/>plants user pool]
     chores -->|JWT verify| cogc[Cognito<br/>chores user pool]
     eb[EventBridge<br/>ECS Task RUNNING] --> lam[DNS-updater Lambda]
-    lam -->|UPSERT A record| r53[Route 53<br/>api-dev.your-domain]
+    lam -->|UPSERT A record| r53[Route 53<br/>api-dev.nobssoftware.eu]
 ```
 
 Key choices:
 - **One Fargate task**, three containers (nginx + plants + chores). No ALB —
   the task has a public IP and Route 53 points an A record at it.
+- **CloudFront** terminates TLS at `api.<root>` and proxies to the dynamic
+  origin record at `api-dev.<root>`. ACM cert is auto-issued and renewed.
 - **Fargate Spot** for cheapness; accept that the task can be terminated and
   AWS will replace it, with a few minutes of cold start.
 - **DynamoDB on-demand** for both services. Postgres has been removed from

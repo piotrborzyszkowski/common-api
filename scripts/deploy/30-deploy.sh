@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
-# Apply the full Terraform stack with the image URIs from 20-build-and-push.sh,
-# then force a new ECS deployment so the running task picks up the new images.
+# Apply the full Terraform stack with the image URIs from 20-build-and-push.sh.
+#
+# If $DOMAIN is set (default: nobssoftware.eu), this deploy includes HTTPS via
+# CloudFront + ACM. Cert issuance requires the registrar to delegate the
+# domain's NS records to the AWS hosted zone we create — on the first run we
+# stop after creating the zone, print the NS records, and ask the operator
+# to delegate and re-run.
+#
+# Override via env:
+#   DOMAIN=""                      → HTTP-only via the task public IP
+#   DOMAIN="example.com"           → use that domain instead of nobssoftware.eu
+#   SKIP_NS_WAIT=1                 → don't pause for NS delegation (CI/non-interactive)
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -8,28 +18,63 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck disable=SC1091
 source "${REPO_ROOT}/scripts/deploy/.image-uris"
 
+: "${DOMAIN:=nobssoftware.eu}"
+
 cd "${TF_DIR}"
 
-log "terraform apply (full stack)..."
-terraform apply -input=false -auto-approve \
-  -var "nginx_container_image=${NGINX_IMAGE_URI}" \
-  -var "plants_container_image=${PLANTS_IMAGE_URI}" \
-  -var "chores_container_image=${CHORES_IMAGE_URI}"
+tf_apply() {
+  terraform apply -input=false -auto-approve \
+    -var "domain_name=${DOMAIN}" \
+    -var "nginx_container_image=${NGINX_IMAGE_URI}" \
+    -var "plants_container_image=${PLANTS_IMAGE_URI}" \
+    -var "chores_container_image=${CHORES_IMAGE_URI}" \
+    "$@"
+}
+
+zone_delegated() {
+  # Returns 0 when at least one of the AWS-assigned nameservers is reachable
+  # via a fresh public DNS lookup for the apex of $DOMAIN — i.e. the registrar
+  # has switched delegation to Route 53.
+  local ns
+  ns="$(terraform output -json route53_nameservers 2>/dev/null \
+    | jq -r 'if . == null then empty else .[0] end' \
+    | sed 's/\.$//')" || return 1
+  [[ -z "${ns}" ]] && return 1
+  dig +short +time=3 +tries=1 NS "${DOMAIN}" @1.1.1.1 \
+    | sed 's/\.$//' \
+    | grep -qiFx "${ns}"
+}
+
+if [[ -n "${DOMAIN}" ]]; then
+  log "Phase 1/3: ensure Route 53 hosted zone for ${DOMAIN} exists..."
+  tf_apply -target=module.dns_lambda
+
+  if ! zone_delegated && [[ "${SKIP_NS_WAIT:-0}" != "1" ]]; then
+    log "Nameserver delegation not detected yet."
+    log "Set these 4 nameservers at your registrar for ${DOMAIN}:"
+    terraform output -json route53_nameservers | jq -r '.[]' | sed 's/^/    /'
+    log ""
+    log "Once the registrar shows the AWS nameservers, verify locally:"
+    log "    dig NS ${DOMAIN} +short"
+    log ""
+    log "Then re-run this script to continue (apply cert + CloudFront + ECS)."
+    exit 0
+  fi
+  log "Nameserver delegation looks live. Continuing."
+fi
+
+log "Phase 2/3: full terraform apply (cert validation may take a few minutes)..."
+tf_apply
 
 cluster="$(terraform output -raw ecs_cluster_name)"
 service="$(terraform output -raw ecs_service_name)"
 
-# terraform apply already updated the service to the new task definition revision;
-# wait for the rolling deploy to settle before we hand off to verify.
-log "Waiting for service to stabilize (this typically takes 2-5 minutes)..."
+log "Phase 3/3: waiting for ECS service to stabilize (2-5 minutes)..."
 aws ecs wait services-stable \
   --cluster "${cluster}" \
   --services "${service}" \
   --region "${AWS_REGION}"
 
 log "Service stable."
-terraform output service_url
-if terraform output -json route53_nameservers 2>/dev/null | jq -e '. != null' >/dev/null; then
-  log "Route 53 nameservers (set these at your registrar):"
-  terraform output -json route53_nameservers | jq -r '.[]'
-fi
+log "Public URL: $(terraform output -raw service_url)"
+log "Origin URL: $(terraform output -raw origin_url)"

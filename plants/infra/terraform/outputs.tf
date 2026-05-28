@@ -1,5 +1,10 @@
 output "service_url" {
-  description = "Public URL for the API service (only meaningful when var.domain_name is set)"
+  description = "Public HTTPS URL for the API (CloudFront alias). Empty when no domain is configured."
+  value       = var.domain_name == "" ? "" : "https://${var.cdn_subdomain}.${var.domain_name}"
+}
+
+output "origin_url" {
+  description = "Internal HTTP origin URL (dynamic IP, used by CloudFront — not for clients)."
   value = var.domain_name == "" ? (
     "(no domain configured) Fetch task public IP: aws ecs list-tasks --cluster ${module.ecs.cluster_name} --service-name ${module.ecs.service_name}"
   ) : "http://${var.service_subdomain}.${var.domain_name}"

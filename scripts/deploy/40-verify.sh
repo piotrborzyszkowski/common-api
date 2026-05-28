@@ -7,14 +7,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "${TF_DIR}"
 cluster="$(terraform output -raw ecs_cluster_name)"
 service="$(terraform output -raw ecs_service_name)"
-domain="$(terraform output -raw service_url 2>/dev/null || echo '')"
+service_url="$(terraform output -raw service_url 2>/dev/null || echo '')"
 
 resolve_endpoint() {
-  if [[ "${domain}" == http://* ]]; then
-    echo "${domain}"
+  if [[ "${service_url}" == https://* || "${service_url}" == http://* ]]; then
+    echo "${service_url}"
     return
   fi
-  log "No domain — resolving running task public IP via ECS/EC2..."
+  log "No domain configured — resolving running task public IP via ECS/EC2..."
   local task_arn eni_id ip
   task_arn="$(aws ecs list-tasks --cluster "${cluster}" --service-name "${service}" \
               --desired-status RUNNING --region "${AWS_REGION}" --query 'taskArns[0]' --output text)"
