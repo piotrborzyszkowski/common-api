@@ -1,3 +1,9 @@
+module "ecr" {
+  source = "./modules/ecr"
+
+  environment = var.environment
+}
+
 module "networking" {
   source = "./modules/networking"
 
@@ -56,10 +62,10 @@ module "ecs" {
   domain_name = "${var.service_subdomain}.${var.domain_name}"
 
   # Plants DynamoDB
-  dynamodb_main_table_arn          = module.plants_dynamodb.main_table_arn
-  dynamodb_ai_pending_table_arn    = module.plants_dynamodb.ai_pending_table_arn
-  dynamodb_main_table_name         = module.plants_dynamodb.main_table_name
-  dynamodb_ai_pending_table_name   = module.plants_dynamodb.ai_pending_table_name
+  dynamodb_main_table_arn        = module.plants_dynamodb.main_table_arn
+  dynamodb_ai_pending_table_arn  = module.plants_dynamodb.ai_pending_table_arn
+  dynamodb_main_table_name       = module.plants_dynamodb.main_table_name
+  dynamodb_ai_pending_table_name = module.plants_dynamodb.ai_pending_table_name
 
   # Plants Cognito
   plants_cognito_user_pool_id = module.plants_cognito.user_pool_id
@@ -82,6 +88,7 @@ module "ecs" {
 
 module "dns_lambda" {
   source = "./modules/dns_lambda"
+  count  = var.domain_name == "" ? 0 : 1
 
   environment       = var.environment
   aws_region        = var.aws_region
@@ -90,4 +97,17 @@ module "dns_lambda" {
   hosted_zone_id    = var.hosted_zone_id
   ecs_cluster_arn   = module.ecs.cluster_arn
   ecs_service_name  = module.ecs.service_name
+}
+
+# CloudFront in front of the dynamic-IP origin gives us HTTPS + a stable
+# customer-facing domain (api.<root>) decoupled from the task's restart-time IP.
+module "cloudfront" {
+  source = "./modules/cloudfront"
+  count  = var.domain_name == "" ? 0 : 1
+
+  environment      = var.environment
+  domain_name      = var.domain_name
+  cdn_subdomain    = var.cdn_subdomain
+  origin_subdomain = var.service_subdomain
+  hosted_zone_id   = module.dns_lambda[0].hosted_zone_id
 }

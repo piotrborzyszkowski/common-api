@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region for all resources"
   type        = string
-  default     = "eu-central-1"
+  default     = "us-east-1"
 }
 
 variable "environment" {
@@ -11,12 +11,19 @@ variable "environment" {
 }
 
 variable "domain_name" {
-  description = "Root domain name (e.g. nobssoftware.eu)"
+  description = "Root domain name (e.g. nobssoftware.eu). Leave empty to skip Route 53/DNS setup and reach the service via the task's public IP."
   type        = string
+  default     = ""
 }
 
 variable "service_subdomain" {
-  description = "Subdomain for the API service (e.g. api → api.nobssoftware.eu)"
+  description = "Subdomain for the dynamic HTTP origin record (DNS-Lambda-managed). CloudFront uses this as its origin."
+  type        = string
+  default     = "api-dev"
+}
+
+variable "cdn_subdomain" {
+  description = "Subdomain for the public HTTPS endpoint served by CloudFront (e.g. api → api.nobssoftware.eu)"
   type        = string
   default     = "api"
 }

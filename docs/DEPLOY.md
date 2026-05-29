@@ -1,0 +1,292 @@
+# Deploy `common-api` to AWS (dev, single-task Fargate Spot)
+
+This is the one-time deployment runbook. Follow it top-to-bottom from an
+empty AWS account; it takes ~20-30 minutes the first time, ~3-5 minutes
+for updates afterwards.
+
+## 1. What you're deploying
+
+```mermaid
+flowchart LR
+    user[Public client] -->|HTTPS :443| cf[CloudFront<br/>api.nobssoftware.eu]
+    cf -->|HTTP :80| eni[Fargate task<br/>public ENI<br/>api-dev.nobssoftware.eu]
+    subgraph task[Single ECS Fargate Spot task]
+        nginx[nginx :80<br/>/plants/* /chores/* /health]
+        plants[plants-api :3002<br/>Express + AWS SDK]
+        chores[chores-api :3001<br/>Fastify + AWS SDK]
+        nginx --> plants
+        nginx --> chores
+    end
+    eni --> nginx
+    plants -->|aws-sdk| ddb[(DynamoDB<br/>plants tables)]
+    chores -->|aws-sdk| ddbc[(DynamoDB<br/>chores tables)]
+    plants -->|JWT verify| cogp[Cognito<br/>plants user pool]
+    chores -->|JWT verify| cogc[Cognito<br/>chores user pool]
+    eb[EventBridge<br/>ECS Task RUNNING] --> lam[DNS-updater Lambda]
+    lam -->|UPSERT A record| r53[Route 53<br/>api-dev.nobssoftware.eu]
+```
+
+Key choices:
+- **One Fargate task**, three containers (nginx + plants + chores). No ALB —
+  the task has a public IP and Route 53 points an A record at it.
+- **CloudFront** terminates TLS at `api.<root>` and proxies to the dynamic
+  origin record at `api-dev.<root>`. ACM cert is auto-issued and renewed.
+- **Fargate Spot** for cheapness; accept that the task can be terminated and
+  AWS will replace it, with a few minutes of cold start.
+- **DynamoDB on-demand** for both services. Postgres has been removed from
+  the codebase.
+- **Cognito** user pools issue JWTs that the apps verify locally
+  (`aws-jwt-verify`).
+- The **DNS-updater Lambda** watches EventBridge for ECS Task RUNNING events
+  and updates the Route 53 A record with the new ENI public IP whenever the
+  task restarts. If you skip the domain (`var.domain_name = ""`), this whole
+  Lambda/Route 53/EventBridge stack is not created and you reach the
+  service via the raw task IP.
+
+## 2. Prerequisites
+
+### AWS account
+- Admin credentials (or equivalent) configured for the AWS CLI. The
+  Terraform creates IAM roles, VPC, ECS, ECR, DynamoDB, Cognito, Lambda,
+  Route 53, EventBridge, CloudWatch — narrower policies are possible but
+  out of scope here.
+- Region: `us-east-1` (configurable via `var.aws_region`).
+
+### Local tooling
+- `aws` CLI v2
+- `docker` with buildx (the script forces `--platform linux/amd64`)
+- `terraform` >= 1.5
+- `jq`
+- `git`
+
+### Domain (optional, but recommended for nobssoftware.eu)
+- You own `nobssoftware.eu` at a registrar (you mentioned it's not in
+  AWS yet — that's fine).
+- During deploy, Terraform will create a Route 53 hosted zone and print
+  four nameservers. You'll set those at your registrar (one-time, ~10 min
+  to propagate).
+
+### Sandbox-free secrets
+There are no application-level secrets to provision (the apps use the
+ECS task role for AWS access, and Cognito pool/client IDs are passed via
+plain env vars — they're not secret). If you later add third-party API
+keys, put them in SSM Parameter Store under
+`/common-api/dev/<KEY>` as `SecureString`, then reference from the task
+definition's `secrets` block — the task role already has read access to
+that path.
+
+## 3. One-time setup
+
+Clone the repo and edit `terraform.tfvars`:
+
+```bash
+git clone git@github.com:piotrborzyszkowski/common-api.git
+cd common-api
+cp plants/infra/terraform/terraform.tfvars.example plants/infra/terraform/terraform.tfvars
+$EDITOR plants/infra/terraform/terraform.tfvars
+```
+
+For the first deploy, leave `domain_name = ""` — you'll add the domain
+on the second deploy once you've seen everything works. Or, if you
+want the full setup right away:
+
+```hcl
+aws_region        = "us-east-1"
+environment       = "dev"
+domain_name       = "nobssoftware.eu"
+service_subdomain = "api-dev"          # final URL: http://api-dev.nobssoftware.eu
+hosted_zone_id    = ""                 # empty → Terraform creates the zone
+```
+
+### Remote state (optional but strongly recommended)
+On a solo dev project you can get away with local `.tfstate`. If you
+want shared/locked state, uncomment the `backend "s3"` block in
+`plants/infra/terraform/providers.tf` and pre-create the bucket +
+DynamoDB lock table:
+
+```bash
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+BUCKET="common-api-tfstate-${ACCOUNT_ID}"
+aws s3api create-bucket --bucket "${BUCKET}" --region us-east-1
+aws s3api put-bucket-versioning --bucket "${BUCKET}" --versioning-configuration Status=Enabled
+aws dynamodb create-table --table-name common-api-tflock \
+  --attribute-definitions AttributeName=LockID,AttributeType=S \
+  --key-schema AttributeName=LockID,KeyType=HASH \
+  --billing-mode PAY_PER_REQUEST --region us-east-1
+```
+
+## 4. Deploy
+
+Run the five scripts in order from the repo root:
+
+```bash
+./scripts/deploy/00-prereqs.sh         # ~5s    verify tools and AWS creds
+./scripts/deploy/10-bootstrap.sh       # ~30s   creates 3 ECR repos
+./scripts/deploy/20-build-and-push.sh  # 3-5min builds + pushes 3 images
+./scripts/deploy/30-deploy.sh          # 3-5min terraform apply + wait stable
+./scripts/deploy/40-verify.sh          # ~10s   curls /health endpoints
+```
+
+Each script is idempotent; safe to re-run.
+
+### What the output looks like at each step
+
+- **`00-prereqs.sh`**: prints AWS account ID, region, env, image tag.
+- **`10-bootstrap.sh`**: prints three ECR URIs (saved to Terraform state).
+- **`20-build-and-push.sh`**: docker build output (3 images × multi-stage),
+  then writes `scripts/deploy/.image-uris`. Expect ~200-300 MB total push.
+- **`30-deploy.sh`**: full `terraform apply`, then `aws ecs wait
+  services-stable`. Ends with `service_url` and (if domain set)
+  `route53_nameservers`.
+- **`40-verify.sh`**: three lines like `OK /health -> 200`.
+
+### If you set a domain
+After `30-deploy.sh` prints the nameservers, set them at your registrar
+(for nobssoftware.eu, this is whatever provider you bought the domain
+through). DNS propagation takes 5-30 min. Until then, `40-verify.sh`
+will fail on the domain URL; use the task public IP as a workaround
+(remove `var.domain_name` temporarily or curl the IP directly — see
+the verify script for how it discovers the IP).
+
+## 5. Verification
+
+```bash
+./scripts/deploy/40-verify.sh
+```
+
+Expected output:
+```
+[deploy] Endpoint: http://<ip-or-domain>
+[deploy]   OK   /health -> 200
+{"status":"ok"}
+[deploy]   OK   /plants/health -> 200
+{"status":"ok","timestamp":"2026-..."}
+[deploy]   OK   /chores/health -> 200
+{"status":"ok"}
+[deploy] All checks passed.
+```
+
+To see live logs:
+```bash
+aws logs tail /ecs/common-api-dev --follow --region us-east-1
+```
+
+To eyeball ECS service health:
+```bash
+aws ecs describe-services \
+  --cluster $(cd plants/infra/terraform && terraform output -raw ecs_cluster_name) \
+  --services $(cd plants/infra/terraform && terraform output -raw ecs_service_name) \
+  --region us-east-1 \
+  --query 'services[0].{Status:status,Running:runningCount,Desired:desiredCount,Events:events[0:3]}'
+```
+
+## 6. Update procedure
+
+Code change? Run two scripts:
+
+```bash
+./scripts/deploy/20-build-and-push.sh
+./scripts/deploy/30-deploy.sh
+./scripts/deploy/40-verify.sh
+```
+
+`30-deploy.sh` calls `aws ecs update-service --force-new-deployment` so
+the task pulls the new image tag, then waits for the new task to be
+stable before exiting. ECS does a rolling-style replacement (with
+`desired_count = 1` and `deployment_minimum_healthy_percent = 0`,
+there's a brief ~1-minute window where the old task is gone before the
+new one is up — acceptable for dev).
+
+## 7. Rollback
+
+List previous task definition revisions:
+```bash
+aws ecs list-task-definitions --family-prefix common-api-dev --status ACTIVE \
+  --region us-east-1 --sort DESC
+```
+
+Pin the service back to a known-good revision:
+```bash
+aws ecs update-service \
+  --cluster common-api-dev \
+  --service common-api-dev \
+  --task-definition common-api-dev:<previous-revision-number> \
+  --region us-east-1
+```
+
+The Terraform `aws_ecs_service.app` resource has
+`lifecycle { ignore_changes = [task_definition] }`, so this manual
+override sticks until the next `30-deploy.sh`.
+
+## 8. Cost estimate (idle dev usage, us-east-1)
+
+| Item | Notes | $/month |
+|---|---|---|
+| Fargate Spot, 0.25 vCPU + 0.5 GB, 24/7 | ~70% discount off on-demand | ~$3 |
+| Public IPv4 on ENI | $0.005/hr after Feb 2024 | ~$3.60 |
+| Route 53 hosted zone | flat $0.50 | $0.50 |
+| Route 53 queries | first 1B/mo @ $0.40/M; negligible | <$0.10 |
+| DynamoDB on-demand | 6 tables, baseline almost nothing | <$1 |
+| CloudWatch Logs | 14-day retention, low volume | <$1 |
+| ECR storage | 10 images × ~100 MB | <$0.50 |
+| DNS-updater Lambda + EventBridge | free tier | $0 |
+| ACM cert | free | $0 |
+| Cognito | first 50k MAU free | $0 |
+| **Total** | | **~$10-12** |
+
+Way under the $40 target. The two biggest line items (Fargate task + public IPv4) are inseparable from the architecture — moving to "scale to zero" would require ALB + container start latency.
+
+## 9. Optional: minimal CI/CD (appendix)
+
+Once the manual deploy works, drop this at `.github/workflows/deploy.yml`
+(out of scope for this task — included as a starting point only):
+
+```yaml
+name: Deploy
+on:
+  push: { branches: [main] }
+permissions:
+  id-token: write   # for OIDC; no long-lived AWS keys
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::<ACCOUNT>:role/github-actions-deploy
+          aws-region: us-east-1
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: 1.9.8 }
+      - run: ./scripts/deploy/20-build-and-push.sh
+      - run: ./scripts/deploy/30-deploy.sh
+      - run: ./scripts/deploy/40-verify.sh
+```
+
+Prerequisites for that workflow: an OIDC trust between GitHub and your
+AWS account (one-time IAM setup), and Terraform state moved to the S3
+backend so the runner can read it. Both are well-documented; not done
+here.
+
+## 10. Troubleshooting
+
+| Symptom | Likely cause | What to check |
+|---|---|---|
+| `ImagePull` error in ECS events | image tag missing from ECR or built for wrong arch | `aws ecr list-images --repository-name common-api/plants`; rerun `20-build-and-push.sh` (it forces `--platform linux/amd64`) |
+| Task starts then stops in a loop | container crashing at boot — usually missing env var or bad DynamoDB perms | `aws logs tail /ecs/common-api-dev --since 10m --follow` |
+| `/plants/health` 502 from nginx but `/health` 200 | plants container not listening on 3002 | Check the task definition has `PORT=3002` for `plants-api`; verify Dockerfile build pulled the latest code |
+| `cognito-idp` JWKS unreachable | task has no public IP / no internet egress | confirm `assign_public_ip = true` (it is, by default) and that the subnet's route table has the IGW |
+| Route 53 record stays at `127.0.0.1` | DNS-updater Lambda not firing | Check `/aws/lambda/plantera-dev-dns-updater` logs; verify the EventBridge rule matches the new cluster ARN |
+| Cert pending validation | not used in this stack (no HTTPS yet) | If you add an ALB + ACM later: ensure the DNS validation record was created and propagated |
+
+---
+
+**Open questions / assumptions baked in** (override at any time by editing
+`terraform.tfvars` and re-running the relevant script):
+- Region: `us-east-1`
+- Environment: `dev`
+- Domain: empty for first deploy, `nobssoftware.eu` once you're ready
+- Single AZ effectively (1 task across 2-subnet VPC, but only one running)
+- Fargate Spot (cheap, occasional restarts — fine for dev)
+- DynamoDB only (no Postgres anywhere in the codebase)

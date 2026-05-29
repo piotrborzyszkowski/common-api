@@ -1,11 +1,29 @@
-aws_region        = "us-east-1"
-environment       = "dev"
-domain_name       = "example.com"
-service_subdomain = "api-dev"
-hosted_zone_id    = ""  # Leave empty to create a new hosted zone
-container_image   = "plantera/api:latest"
-task_cpu          = 256
-task_memory       = 512
+# Copy to terraform.tfvars and adjust as needed.
+# Defaults already match the typical dev setup, so the only thing you usually need
+# to change is the domain (or leave empty for IP-only access).
 
-dynamodb_main_table_name       = "plantera_main"
-dynamodb_ai_pending_table_name = "plantera_ai_pending"
+aws_region  = "us-east-1"
+environment = "dev"
+
+# Domain handling
+# - Leave empty to skip Route 53/DNS entirely and reach the service via the
+#   running task's public IP (good for the very first deploy).
+# - Set to a domain you own (e.g. "nobssoftware.eu") to have Terraform create
+#   a hosted zone; after `terraform apply`, copy the printed nameservers
+#   (output `route53_nameservers`) into your registrar.
+# - Set hosted_zone_id if a Route 53 hosted zone for the domain already exists.
+domain_name       = ""
+service_subdomain = "api-dev"
+hosted_zone_id    = ""
+
+# Container images — populated by the deploy script after `20-build-and-push.sh`.
+# Leave the defaults on the very first `terraform plan`; the script will pass
+# the real ECR URIs via -var on `terraform apply`.
+# nginx_container_image  = "<account>.dkr.ecr.us-east-1.amazonaws.com/common-api/nginx:<sha>"
+# plants_container_image = "<account>.dkr.ecr.us-east-1.amazonaws.com/common-api/plants:<sha>"
+# chores_container_image = "<account>.dkr.ecr.us-east-1.amazonaws.com/common-api/chores:<sha>"
+
+# Fargate sizing — 0.25 vCPU / 0.5 GB is the cheapest combo Fargate accepts.
+# Bump to 512/1024 if cold starts feel slow or you hit OOMs.
+task_cpu    = 256
+task_memory = 512

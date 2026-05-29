@@ -25,8 +25,9 @@ RUN chown -R appuser:appuser /app
 
 USER appuser
 
-EXPOSE 8080
+EXPOSE 3001
 
 ENV NODE_ENV=production
+ENV PORT=3001
 
 CMD ["node", "dist/index.js"]

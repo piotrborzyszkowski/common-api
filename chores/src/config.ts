@@ -32,7 +32,7 @@ export function loadConfig(): Config {
     `https://cognito-idp.${awsRegion}.amazonaws.com/${userPoolId}/.well-known/jwks.json`;
 
   return {
-    port: parseInt(process.env.PORT || '8080', 10),
+    port: parseInt(process.env.PORT || '3001', 10),
     awsRegion,
     dynamodb: {
       tableFamilies: requireEnv('DYNAMODB_TABLE_FAMILIES'),
