@@ -1,0 +1,26 @@
+import express from 'express';
+import cors from 'cors';
+import { loadConfig } from './config';
+import { requestLogging } from './middleware/logging';
+import { errorHandler } from './errors';
+
+import healthRouter from './routes/health';
+import recognitionRouter from './routes/v1/recognition';
+
+const app = express();
+const config = loadConfig();
+
+app.use(cors());
+app.use(express.json({ limit: config.maxUploadBytes + 1024 * 1024 }));
+app.use(requestLogging);
+
+// Unauthenticated
+app.use(healthRouter);
+
+// Authenticated organizer recognition endpoints (app-level auth inside router)
+app.use('/v1/recognition', recognitionRouter);
+
+// Centralized error handling (must be last)
+app.use(errorHandler);
+
+export default app;

@@ -1,0 +1,258 @@
+/**
+ * Vision gateway — provider-agnostic wrapper around the recognition model.
+ *
+ * The endpoint never talks to a model SDK directly; it calls recognize() here.
+ * The concrete provider is selected by config.vision.provider so the model can
+ * be swapped (or mocked in tests) without changing endpoint code.
+ *
+ * Providers:
+ *   - 'openai' : any OpenAI-compatible chat-completions endpoint with vision +
+ *                JSON mode. Defaults to the cheap gpt-5.4-nano model.
+ *   - 'mock'   : deterministic, network-free provider for tests/local. Echoes a
+ *                candidate when available so taxonomy-reuse behavior is testable.
+ *
+ * The gateway is responsible for prompt construction (steering toward existing
+ * candidates), strict JSON parsing, and emitting telemetry (tokens, est. cost,
+ * latency, certainty). Endpoint code applies the certainty threshold + fallback.
+ */
+import OpenAI from 'openai';
+import { loadConfig, VisionConfig } from '../config';
+import { logger } from '../config/logger';
+import { RecognitionResult, RecognitionTelemetry } from '../models/recognition';
+import { CandidateSet } from './taxonomyService';
+
+export interface VisionInput {
+  imageBase64: string;
+  mimeType: string;
+  candidates: CandidateSet;
+}
+
+export interface VisionOutput {
+  result: RecognitionResult;
+  telemetry: RecognitionTelemetry;
+}
+
+const SYSTEM_PROMPT = [
+  'You identify a single physical object in a photo for a home organizer app.',
+  'Return ONLY JSON matching this schema:',
+  '{',
+  '  "recognized": boolean,        // false if no clear single object',
+  '  "suggestedName": string|null, // short human name, e.g. "Phillips screwdriver"',
+  '  "category": string|null,      // ONE broad category',
+  '  "tags": string[],             // up to 5 short descriptive tags',
+  '  "certainty": number           // your confidence 0..1',
+  '}',
+  'Rules:',
+  '- Prefer reusing a value from the provided existing categories/tags when it',
+  '  reasonably fits. Only invent a new value when none fits.',
+  '- category is a single value; tags are at most 5, lowercase, no duplicates.',
+  '- If you cannot recognize a clear object, set recognized=false and certainty low.',
+].join('\n');
+
+function buildUserPrompt(candidates: CandidateSet): string {
+  const cats = candidates.categories.length
+    ? candidates.categories.join(', ')
+    : '(none yet)';
+  const tags = candidates.tags.length ? candidates.tags.join(', ') : '(none yet)';
+  return [
+    'Existing categories (reuse when fitting):',
+    cats,
+    '',
+    'Existing tags (reuse when fitting):',
+    tags,
+    '',
+    'Identify the main object in the image and respond with the JSON object only.',
+  ].join('\n');
+}
+
+function estimateCost(
+  cfg: VisionConfig,
+  promptTokens: number | null,
+  completionTokens: number | null,
+): number | null {
+  if (promptTokens == null && completionTokens == null) return null;
+  const inCost = ((promptTokens || 0) / 1_000_000) * cfg.inputCostPerMTok;
+  const outCost = ((completionTokens || 0) / 1_000_000) * cfg.outputCostPerMTok;
+  return Number((inCost + outCost).toFixed(8));
+}
+
+/**
+ * Coerces arbitrary parsed JSON into a valid RecognitionResult, clamping and
+ * trimming fields. Returns null when the shape is unusable (caller falls back).
+ */
+export function coerceResult(parsed: unknown, maxTags: number): RecognitionResult | null {
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const obj = parsed as Record<string, unknown>;
+
+  const certaintyRaw = typeof obj.certainty === 'number' ? obj.certainty : Number(obj.certainty);
+  const certainty = Number.isFinite(certaintyRaw)
+    ? Math.min(1, Math.max(0, certaintyRaw))
+    : 0;
+
+  const recognized = obj.recognized === true || obj.recognized === 'true';
+
+  const suggestedName =
+    typeof obj.suggestedName === 'string' && obj.suggestedName.trim()
+      ? obj.suggestedName.trim()
+      : null;
+
+  const category =
+    typeof obj.category === 'string' && obj.category.trim() ? obj.category.trim() : null;
+
+  let tags: string[] = [];
+  if (Array.isArray(obj.tags)) {
+    const seen = new Set<string>();
+    for (const t of obj.tags) {
+      if (typeof t !== 'string') continue;
+      const cleaned = t.trim();
+      const key = cleaned.toLowerCase();
+      if (!cleaned || seen.has(key)) continue;
+      seen.add(key);
+      tags.push(cleaned);
+      if (tags.length >= maxTags) break;
+    }
+  }
+
+  return { recognized, suggestedName, category, tags, certainty };
+}
+
+function extractJson(text: string): unknown {
+  const trimmed = text.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Models sometimes wrap JSON in prose / code fences — grab the first object.
+    const start = trimmed.indexOf('{');
+    const end = trimmed.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(trimmed.slice(start, end + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+// ──────────────────────────── OpenAI-compatible provider ────────────────────
+
+let openaiClient: OpenAI | null = null;
+
+function getOpenAI(cfg: VisionConfig): OpenAI {
+  if (!openaiClient) {
+    openaiClient = new OpenAI({
+      apiKey: cfg.apiKey || 'missing-key',
+      ...(cfg.baseUrl ? { baseURL: cfg.baseUrl } : {}),
+    });
+  }
+  return openaiClient;
+}
+
+async function recognizeOpenAI(input: VisionInput, cfg: VisionConfig): Promise<VisionOutput> {
+  const client = getOpenAI(cfg);
+  const start = Date.now();
+
+  const completion = await client.chat.completions.create({
+    model: cfg.model,
+    max_tokens: cfg.maxOutputTokens,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: buildUserPrompt(input.candidates) },
+          {
+            type: 'image_url',
+            image_url: { url: `data:${input.mimeType};base64,${input.imageBase64}` },
+          },
+        ],
+      },
+    ],
+  });
+
+  const latencyMs = Date.now() - start;
+  const text = completion.choices[0]?.message?.content || '';
+  const usage = completion.usage;
+  const promptTokens = usage?.prompt_tokens ?? null;
+  const completionTokens = usage?.completion_tokens ?? null;
+  const totalTokens = usage?.total_tokens ?? null;
+
+  const cfgMaxTags = loadConfig().maxTags;
+  const coerced = coerceResult(extractJson(text), cfgMaxTags);
+  const fallback = coerced === null;
+  const result =
+    coerced ?? {
+      recognized: false,
+      suggestedName: null,
+      category: null,
+      tags: [],
+      certainty: 0,
+    };
+
+  return {
+    result,
+    telemetry: {
+      provider: 'openai',
+      model: cfg.model,
+      promptTokens,
+      completionTokens,
+      totalTokens,
+      estimatedCostUsd: estimateCost(cfg, promptTokens, completionTokens),
+      latencyMs,
+      certainty: result.certainty,
+      fallback,
+    },
+  };
+}
+
+// ──────────────────────────── Mock provider ─────────────────────────────────
+
+async function recognizeMock(input: VisionInput, cfg: VisionConfig): Promise<VisionOutput> {
+  // Deterministic: reuse the first existing candidate when present so tests can
+  // assert taxonomy-reuse; otherwise emit a stable new value.
+  const category = input.candidates.categories[0] || 'miscellaneous';
+  const tag = input.candidates.tags[0] || 'unsorted';
+
+  const result: RecognitionResult = {
+    recognized: true,
+    suggestedName: 'Mock Object',
+    category,
+    tags: [tag, 'mock'].slice(0, loadConfig().maxTags),
+    certainty: 0.9,
+  };
+
+  return {
+    result,
+    telemetry: {
+      provider: 'mock',
+      model: cfg.model,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      estimatedCostUsd: 0,
+      latencyMs: 1,
+      certainty: result.certainty,
+      fallback: false,
+    },
+  };
+}
+
+/** Dispatches to the configured provider. */
+export async function recognize(input: VisionInput): Promise<VisionOutput> {
+  const cfg = loadConfig().vision;
+  if (cfg.provider === 'mock') {
+    return recognizeMock(input, cfg);
+  }
+  if (cfg.provider === 'openai') {
+    return recognizeOpenAI(input, cfg);
+  }
+  logger.error('Unknown vision provider', { provider: cfg.provider });
+  throw new Error(`Unknown vision provider: ${cfg.provider}`);
+}
+
+/** Test helper — clears the memoized client. */
+export function resetVisionClient(): void {
+  openaiClient = null;
+}

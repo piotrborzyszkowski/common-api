@@ -1,3 +1,5 @@
+data "aws_caller_identity" "current" {}
+
 resource "aws_ecs_cluster" "main" {
   name = "common-api-${var.environment}"
 
@@ -101,6 +103,9 @@ resource "aws_iam_role_policy" "ecs_task_dynamodb" {
         "${var.chores_dynamodb_chores_table_arn}/index/*",
         var.chores_dynamodb_instances_table_arn,
         "${var.chores_dynamodb_instances_table_arn}/index/*",
+        # Organizer table
+        var.organizer_taxonomy_table_arn,
+        "${var.organizer_taxonomy_table_arn}/index/*",
       ]
     }]
   })
@@ -120,6 +125,25 @@ resource "aws_iam_role_policy" "ecs_task_ssm" {
         "ssm:GetParametersByPath",
       ]
       Resource = "arn:aws:ssm:${var.aws_region}:*:parameter/common-api/${var.environment}/*"
+    }]
+  })
+}
+
+# The execution role pulls container `secrets` from SSM at task launch, so it
+# needs read access to the organizer vision API key parameter specifically.
+resource "aws_iam_role_policy" "ecs_execution_ssm_secrets" {
+  name = "common-api-${var.environment}-execution-ssm-secrets"
+  role = aws_iam_role.ecs_execution.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "ssm:GetParameters",
+        "ssm:GetParameter",
+      ]
+      Resource = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/common-api/${var.environment}/organizer/*"
     }]
   })
 }
@@ -158,6 +182,7 @@ resource "aws_ecs_task_definition" "app" {
       dependsOn = [
         { containerName = "plants-api", condition = "START" },
         { containerName = "chores-api", condition = "START" },
+        { containerName = "organizer-api", condition = "START" },
       ]
 
       logConfiguration = local.log_config
@@ -199,6 +224,34 @@ resource "aws_ecs_task_definition" "app" {
         { name = "DYNAMODB_TABLE_KIDS", value = var.chores_dynamodb_kids_table_name },
         { name = "DYNAMODB_TABLE_CHORES", value = var.chores_dynamodb_chores_table_name },
         { name = "DYNAMODB_TABLE_CHORE_INSTANCES", value = var.chores_dynamodb_instances_table_name },
+      ]
+
+      logConfiguration = local.log_config
+    },
+
+    # organizer-api — listens on port 3003
+    {
+      name      = "organizer-api"
+      image     = var.organizer_container_image
+      essential = true
+
+      environment = [
+        { name = "NODE_ENV", value = var.environment },
+        { name = "PORT", value = "3003" },
+        { name = "AWS_REGION", value = var.aws_region },
+        { name = "DYNAMODB_TAXONOMY_TABLE", value = var.organizer_taxonomy_table_name },
+        { name = "ORGANIZER_APP_KEYS_SSM_PARAM", value = var.organizer_app_keys_ssm_param },
+        { name = "ORGANIZER_VISION_PROVIDER", value = "openai" },
+        { name = "ORGANIZER_VISION_MODEL", value = var.organizer_vision_model },
+      ]
+
+      # Vision API key is injected from SSM by the execution role — never baked
+      # into the image or task definition in plaintext.
+      secrets = [
+        {
+          name      = "ORGANIZER_VISION_API_KEY"
+          valueFrom = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/common-api/${var.environment}/organizer/vision-api-key"
+        },
       ]
 
       logConfiguration = local.log_config

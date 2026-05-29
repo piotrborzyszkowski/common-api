@@ -28,6 +28,7 @@ tf_apply() {
     -var "nginx_container_image=${NGINX_IMAGE_URI}" \
     -var "plants_container_image=${PLANTS_IMAGE_URI}" \
     -var "chores_container_image=${CHORES_IMAGE_URI}" \
+    -var "organizer_container_image=${ORGANIZER_IMAGE_URI}" \
     "$@"
 }
 

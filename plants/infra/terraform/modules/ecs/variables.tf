@@ -110,3 +110,24 @@ variable "chores_dynamodb_instances_table_name" {
 variable "chores_dynamodb_instances_table_arn" {
   type = string
 }
+
+# organizer-api container
+variable "organizer_container_image" {
+  type = string
+}
+
+variable "organizer_taxonomy_table_name" {
+  type = string
+}
+
+variable "organizer_taxonomy_table_arn" {
+  type = string
+}
+
+variable "organizer_app_keys_ssm_param" {
+  type = string
+}
+
+variable "organizer_vision_model" {
+  type = string
+}

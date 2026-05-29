@@ -1,5 +1,5 @@
 locals {
-  repos = ["nginx", "plants", "chores"]
+  repos = ["nginx", "plants", "chores", "organizer"]
 }
 
 resource "aws_ecr_repository" "this" {

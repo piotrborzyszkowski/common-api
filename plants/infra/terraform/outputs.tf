@@ -72,6 +72,11 @@ output "chores_cognito_app_client_id" {
   value = module.chores_cognito.app_client_id
 }
 
+# Organizer outputs
+output "organizer_taxonomy_table_name" {
+  value = module.organizer_dynamodb.taxonomy_table_name
+}
+
 output "vpc_id" {
   description = "VPC ID"
   value       = module.networking.vpc_id
