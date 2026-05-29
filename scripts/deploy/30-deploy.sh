@@ -32,17 +32,25 @@ tf_apply() {
 }
 
 zone_delegated() {
-  # Returns 0 when at least one of the AWS-assigned nameservers is reachable
-  # via a fresh public DNS lookup for the apex of $DOMAIN — i.e. the registrar
-  # has switched delegation to Route 53.
+  # Returns 0 when the registrar has switched delegation to Route 53 — i.e.
+  # at least one AWS-assigned nameserver is seen in a public NS lookup for
+  # the apex of $DOMAIN. We try several resolvers because their caches can
+  # lag each other by minutes during propagation.
   local ns
   ns="$(terraform output -json route53_nameservers 2>/dev/null \
     | jq -r 'if . == null then empty else .[0] end' \
     | sed 's/\.$//')" || return 1
   [[ -z "${ns}" ]] && return 1
-  dig +short +time=3 +tries=1 NS "${DOMAIN}" @1.1.1.1 \
-    | sed 's/\.$//' \
-    | grep -qiFx "${ns}"
+  local resolver
+  for resolver in "" "@1.1.1.1" "@8.8.8.8" "@9.9.9.9"; do
+    # shellcheck disable=SC2086
+    if dig +short +time=3 +tries=1 NS "${DOMAIN}" ${resolver} \
+        | sed 's/\.$//' \
+        | grep -qiFx "${ns}"; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 if [[ -n "${DOMAIN}" ]]; then
