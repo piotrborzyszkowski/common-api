@@ -7,6 +7,8 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "dev": "ts-node src/server.ts",
+    "dev:mock": "ORGANIZER_VISION_PROVIDER=mock ts-node src/server.ts",
+    "db:create": "ts-node scripts/createLocalTable.ts",
     "test": "jest --forceExit --detectOpenHandles",
     "test:coverage": "jest --coverage --forceExit --detectOpenHandles"
   },

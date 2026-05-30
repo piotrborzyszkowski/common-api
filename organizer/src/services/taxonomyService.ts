@@ -176,14 +176,28 @@ export async function getCandidates(
   return merged;
 }
 
-/** Convenience: candidate sets for both kinds, using configured limits. */
+/** Convenience: candidate sets for both kinds, using configured limits.
+ *
+ * Best-effort: the taxonomy only *improves* the prompt (it steers reuse), so a
+ * read failure — a missing table, or no DynamoDB at all in local dev — must not
+ * break recognition. On failure we log and fall back to empty candidate sets;
+ * the model simply gets no reuse hints for that call.
+ */
 export async function getCandidateSets(): Promise<CandidateSet> {
   const { taxonomy } = loadConfig();
-  const [categories, tags] = await Promise.all([
-    getCandidates('category', taxonomy.topCategories, taxonomy.recentCategories),
-    getCandidates('tag', taxonomy.topTags, taxonomy.recentTags),
-  ]);
-  return { categories, tags };
+  try {
+    const [categories, tags] = await Promise.all([
+      getCandidates('category', taxonomy.topCategories, taxonomy.recentCategories),
+      getCandidates('tag', taxonomy.topTags, taxonomy.recentTags),
+    ]);
+    return { categories, tags };
+  } catch (err) {
+    logger.warn('Could not load taxonomy candidates; proceeding without reuse hints', {
+      table: TAXONOMY_TABLE,
+      error: (err as Error).message,
+    });
+    return { categories: [], tags: [] };
+  }
 }
 
 /** Reads a single value's record (used by tests / future moderation tools). */

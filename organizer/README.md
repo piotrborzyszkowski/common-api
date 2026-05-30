@@ -234,13 +234,71 @@ aws ssm put-parameter --name "$PARAM" --type SecureString \
 Changes take effect within the in-memory cache TTL (5 min) with no redeploy.
 Invalidation = removing the key from the SSM array.
 
-## Development
+## Running locally
+
+There's a one-command boot script. It's **local-only** and never touches AWS,
+SSM, or Secrets Manager — the deployed secret-retrieval path is entirely
+separate and unchanged.
 
 ```bash
-npm install
-npm run dev      # ts-node, reads .env
-npm test         # jest; uses mock vision provider + DynamoDB Local
-npm run build    # tsc -> dist/
+cd organizer
+
+# Fastest path: mock provider, no API key, no DynamoDB needed.
+# Seeds .env from .env.example, installs deps, starts the API on :3003.
+./run-local.sh
+
+# In another terminal — call the endpoint (default app key: dev-local-key):
+../dothemagic.sh ./somephoto.jpg
+```
+
+### Local config path
+
+| What | Where | Local value |
+|------|-------|-------------|
+| Vision provider | `ORGANIZER_VISION_PROVIDER` | `mock` (no network) or `openai` |
+| OpenAI key (dev only) | `ORGANIZER_VISION_API_KEY` in `.env` | your `sk-...`, **never committed** |
+| App key (client → API) | `ORGANIZER_APP_KEYS` (CSV) in `.env` | `dev-local-key` |
+| DynamoDB | `DYNAMODB_ENDPOINT` | unset = no DB; or `http://localhost:8000` |
+
+`.env` is created from `.env.example` on first run and is git-ignored. The
+local OpenAI key lives **only** in `.env` (the `ORGANIZER_VISION_API_KEY`
+fallback) — deployed environments leave that empty and resolve the key from
+Secrets Manager at runtime instead. The two paths never overlap.
+
+### Running with the real model
+
+```bash
+PROVIDER=openai OPENAI_API_KEY=sk-... ./run-local.sh
+```
+
+### Running with local DynamoDB (taxonomy reuse)
+
+The endpoint works **without** DynamoDB — taxonomy reads/writes are best-effort,
+so with no DB you just get no reuse hints (logged as a warning, never a 500).
+To exercise the real persistence + candidate-reuse path, start a local DynamoDB
+and create the table:
+
+```bash
+# Automatic (needs Docker): starts amazon/dynamodb-local + creates the table.
+USE_DDB=1 ./run-local.sh
+
+# Or manually, against an already-running local DynamoDB:
+DYNAMODB_ENDPOINT=http://localhost:8000 npm run db:create
+DYNAMODB_ENDPOINT=http://localhost:8000 npm run dev
+```
+
+`npm run db:create` builds the same `organizer_taxonomy` schema (with the
+`byCount` / `byRecency` GSIs) that Terraform provisions in AWS. It refuses to
+run unless `DYNAMODB_ENDPOINT` is set, so it can never touch a real table.
+
+## Scripts
+
+```bash
+npm run dev        # ts-node, reads .env
+npm run dev:mock   # dev, forcing the mock provider (no key/network)
+npm run db:create  # create organizer_taxonomy in local DynamoDB (needs DYNAMODB_ENDPOINT)
+npm test           # jest; uses mock vision provider + DynamoDB Local
+npm run build      # tsc -> dist/
 ```
 
 Tests require a local DynamoDB (`DYNAMODB_ENDPOINT`, default
