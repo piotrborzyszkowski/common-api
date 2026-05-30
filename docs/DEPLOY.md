@@ -66,14 +66,27 @@ Key choices:
   four nameservers. You'll set those at your registrar (one-time, ~10 min
   to propagate).
 
-### Sandbox-free secrets
-There are no application-level secrets to provision (the apps use the
-ECS task role for AWS access, and Cognito pool/client IDs are passed via
-plain env vars — they're not secret). If you later add third-party API
-keys, put them in SSM Parameter Store under
-`/common-api/dev/<KEY>` as `SecureString`, then reference from the task
-definition's `secrets` block — the task role already has read access to
-that path.
+### Secrets to provision
+
+Two kinds, in two stores, deliberately separate:
+
+- **Organizer OpenAI provider key** — AWS **Secrets Manager**, secret name
+  `common-api/<env>/organizer/openai`. Terraform creates the container; populate
+  the value out-of-band after `30-deploy.sh`:
+  ```bash
+  OPENAI_API_KEY=sk-... ENVIRONMENT=dev ./scripts/deploy/set-openai-secret.sh
+  ```
+  The organizer task fetches it at runtime via its task role
+  (`secretsmanager:GetSecretValue`). Not needed if you only run the recognition
+  endpoint with the `mock` provider.
+- **Organizer mobile-app keys** — SSM Parameter Store
+  `/common-api/<env>/organizer/app-keys` (`SecureString`, JSON array or CSV).
+  These gate client access to the endpoint and are distinct from the provider
+  key above.
+
+Other config (Cognito pool/client IDs, table names) is non-secret and passed as
+plain env vars. For any further third-party keys, prefer Secrets Manager (app
+fetches via task role) or SSM `secrets` injection under `/common-api/<env>/*`.
 
 ## 3. One-time setup
 
@@ -121,8 +134,8 @@ Run the five scripts in order from the repo root:
 
 ```bash
 ./scripts/deploy/00-prereqs.sh         # ~5s    verify tools and AWS creds
-./scripts/deploy/10-bootstrap.sh       # ~30s   creates 3 ECR repos
-./scripts/deploy/20-build-and-push.sh  # 3-5min builds + pushes 3 images
+./scripts/deploy/10-bootstrap.sh       # ~30s   creates 4 ECR repos
+./scripts/deploy/20-build-and-push.sh  # 3-5min builds + pushes 4 images
 ./scripts/deploy/30-deploy.sh          # 3-5min terraform apply + wait stable
 ./scripts/deploy/40-verify.sh          # ~10s   curls /health endpoints
 ```
@@ -132,13 +145,15 @@ Each script is idempotent; safe to re-run.
 ### What the output looks like at each step
 
 - **`00-prereqs.sh`**: prints AWS account ID, region, env, image tag.
-- **`10-bootstrap.sh`**: prints three ECR URIs (saved to Terraform state).
-- **`20-build-and-push.sh`**: docker build output (3 images × multi-stage),
-  then writes `scripts/deploy/.image-uris`. Expect ~200-300 MB total push.
+- **`10-bootstrap.sh`**: prints four ECR URIs (saved to Terraform state).
+- **`20-build-and-push.sh`**: docker build output (4 images × multi-stage),
+  then writes `scripts/deploy/.image-uris`. Expect ~250-350 MB total push.
 - **`30-deploy.sh`**: full `terraform apply`, then `aws ecs wait
   services-stable`. Ends with `service_url` and (if domain set)
-  `route53_nameservers`.
-- **`40-verify.sh`**: three lines like `OK /health -> 200`.
+  `route53_nameservers`. After it completes, populate the OpenAI secret with
+  `set-openai-secret.sh` (see "Secrets to provision") unless using the mock
+  provider.
+- **`40-verify.sh`**: health-check lines like `OK /health -> 200`.
 
 ### If you set a domain
 After `30-deploy.sh` prints the nameservers, set them at your registrar

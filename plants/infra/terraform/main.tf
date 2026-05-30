@@ -37,6 +37,13 @@ module "organizer_dynamodb" {
   taxonomy_table_name = var.organizer_taxonomy_table_name
 }
 
+module "organizer_secrets" {
+  source = "./modules/organizer_secrets"
+
+  environment = var.environment
+  secret_name = var.organizer_openai_secret_name
+}
+
 module "plants_cognito" {
   source = "./modules/cognito"
 
@@ -97,9 +104,15 @@ module "ecs" {
   organizer_taxonomy_table_name = module.organizer_dynamodb.taxonomy_table_name
   organizer_taxonomy_table_arn  = module.organizer_dynamodb.taxonomy_table_arn
 
-  # Organizer auth (SSM parameter holding valid app keys)
+  # Organizer auth (SSM parameter holding valid mobile-app keys — kept separate
+  # from the OpenAI provider secret below)
   organizer_app_keys_ssm_param = var.organizer_app_keys_ssm_param
   organizer_vision_model       = var.organizer_vision_model
+
+  # Organizer OpenAI provider key (AWS Secrets Manager, fetched at runtime by
+  # the task IAM role)
+  organizer_openai_secret_arn  = module.organizer_secrets.openai_secret_arn
+  organizer_openai_secret_name = module.organizer_secrets.openai_secret_name
 }
 
 module "dns_lambda" {

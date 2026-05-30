@@ -131,3 +131,11 @@ variable "organizer_app_keys_ssm_param" {
 variable "organizer_vision_model" {
   type = string
 }
+
+variable "organizer_openai_secret_arn" {
+  type = string
+}
+
+variable "organizer_openai_secret_name" {
+  type = string
+}

@@ -20,6 +20,7 @@ import { loadConfig, VisionConfig } from '../config';
 import { logger } from '../config/logger';
 import { RecognitionResult, RecognitionTelemetry } from '../models/recognition';
 import { CandidateSet } from './taxonomyService';
+import { getOpenAiApiKey } from './openAiSecret';
 
 export interface VisionInput {
   imageBase64: string;
@@ -138,19 +139,28 @@ function extractJson(text: string): unknown {
 // ──────────────────────────── OpenAI-compatible provider ────────────────────
 
 let openaiClient: OpenAI | null = null;
+let clientKey: string | null = null;
 
-function getOpenAI(cfg: VisionConfig): OpenAI {
-  if (!openaiClient) {
+/**
+ * Builds (and memoizes) the OpenAI client. The API key is resolved at runtime
+ * from AWS Secrets Manager (or the local-dev env fallback) via getOpenAiApiKey,
+ * never read from a static config baked into the image. The client is rebuilt
+ * if the resolved key changes (e.g. after a rotation refreshes the cache).
+ */
+async function getOpenAI(cfg: VisionConfig): Promise<OpenAI> {
+  const apiKey = await getOpenAiApiKey();
+  if (!openaiClient || clientKey !== apiKey) {
     openaiClient = new OpenAI({
-      apiKey: cfg.apiKey || 'missing-key',
+      apiKey,
       ...(cfg.baseUrl ? { baseURL: cfg.baseUrl } : {}),
     });
+    clientKey = apiKey;
   }
   return openaiClient;
 }
 
 async function recognizeOpenAI(input: VisionInput, cfg: VisionConfig): Promise<VisionOutput> {
-  const client = getOpenAI(cfg);
+  const client = await getOpenAI(cfg);
   const start = Date.now();
 
   const completion = await client.chat.completions.create({
@@ -255,4 +265,5 @@ export async function recognize(input: VisionInput): Promise<VisionOutput> {
 /** Test helper — clears the memoized client. */
 export function resetVisionClient(): void {
   openaiClient = null;
+  clientKey = null;
 }

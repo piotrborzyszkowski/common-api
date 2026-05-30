@@ -97,6 +97,50 @@ is fully swappable: set `ORGANIZER_VISION_PROVIDER` / `ORGANIZER_VISION_MODEL`
 touching code. Tests default to the `mock` provider so no API key/network is
 needed.
 
+## OpenAI provider secret (AWS Secrets Manager)
+
+The OpenAI API key is a **server-side provider credential** and is kept fully
+separate from the mobile-app auth keys (below). It is **never** baked into the
+image, the task definition env, or the repo.
+
+**Config contract**
+
+| Setting | Meaning |
+|---------|---------|
+| `ORGANIZER_VISION_API_KEY_SECRET_ID` | Secrets Manager secret id/ARN. When set, the key is fetched at runtime. Default secret name: `common-api/<env>/organizer/openai`. |
+| `ORGANIZER_VISION_API_KEY_SECRET_FIELD` | JSON field to read when the secret stores JSON (default `OPENAI_API_KEY`). Raw-string secrets are used as-is. |
+| `ORGANIZER_VISION_API_KEY` | **Local-dev only** fallback key. Ignored in favor of the secret when a secret id resolves. |
+
+**Runtime path.** `services/openAiSecret.ts` resolves the key:
+1. if `…_SECRET_ID` is set → `GetSecretValue` via the **task IAM role**
+   (`secretsmanager:GetSecretValue` on just that secret), cached ~10 min so
+   rotations propagate without a redeploy;
+2. else → the local-dev env key;
+3. else → **fail closed** (throws) rather than calling the provider with an
+   empty credential.
+
+The vision gateway calls `getOpenAiApiKey()` to build its client and rebuilds it
+if the resolved key changes. **Secret values are never logged** — only the
+secret id and error messages are emitted, never the key itself.
+
+**Infra.** `infra/terraform/modules/organizer_secrets` provisions the secret
+*container* (Terraform never stores the value — a placeholder is seeded and
+value drift is ignored). The task role is granted read access in the `ecs`
+module. The mobile-app `secrets` injection was intentionally removed in favor of
+this runtime fetch.
+
+**Provisioning / rotation (automation-first).**
+```bash
+# Create the container + IAM via Terraform, then populate the value out-of-band:
+OPENAI_API_KEY=sk-... ENVIRONMENT=dev ./scripts/deploy/set-openai-secret.sh
+# Rotate: re-run with a new key; the app picks it up within the cache TTL.
+```
+
+**Local development.** No production credentials needed. Either set
+`ORGANIZER_VISION_API_KEY=sk-...` in `.env`, or run with
+`ORGANIZER_VISION_PROVIDER=mock` (the test default) for a network-free,
+deterministic provider.
+
 ## Taxonomy storage
 
 Single DynamoDB table `organizer_taxonomy`:
@@ -142,6 +186,12 @@ X-App-Key: <key>
 # or
 Authorization: AppKey <key>
 ```
+
+> **Distinct from the provider secret.** These app keys (client → API auth) live
+> in **SSM Parameter Store** and gate who may call the endpoint. The **OpenAI
+> provider key** (API → OpenAI) lives in **Secrets Manager** and is server-side
+> only — see "OpenAI provider secret" above. The two are deliberately separate
+> stores and concerns.
 
 ### Threat model / limitations (read this)
 - A key embedded in a mobile app **must be treated as extractable.** This gate

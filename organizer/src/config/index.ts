@@ -14,7 +14,23 @@ export interface VisionConfig {
   model: string;
   /** Optional override for OpenAI-compatible base URLs. */
   baseUrl?: string;
+  /**
+   * Local-dev fallback for the provider API key. In deployed environments the
+   * key is NOT set here — it is fetched at runtime from AWS Secrets Manager
+   * (see apiKeySecretId). Treat any value here as dev-only.
+   */
   apiKey?: string;
+  /**
+   * AWS Secrets Manager secret id (name or ARN) holding the provider API key.
+   * When set, the vision gateway resolves the key from Secrets Manager at
+   * runtime using the task IAM role instead of reading apiKey.
+   */
+  apiKeySecretId?: string;
+  /**
+   * If the secret stores JSON (e.g. {"OPENAI_API_KEY":"sk-..."}), the field to
+   * read. When unset, the secret's whole string value is used as the key.
+   */
+  apiKeySecretJsonField?: string;
   /** Per-1M-token prices (USD) used to estimate cost in telemetry. */
   inputCostPerMTok: number;
   outputCostPerMTok: number;
@@ -108,6 +124,9 @@ export function loadConfig(): Config {
       model: process.env.ORGANIZER_VISION_MODEL || 'gpt-5.4-nano',
       baseUrl: process.env.ORGANIZER_VISION_BASE_URL,
       apiKey: process.env.ORGANIZER_VISION_API_KEY || process.env.OPENAI_API_KEY,
+      apiKeySecretId: process.env.ORGANIZER_VISION_API_KEY_SECRET_ID,
+      apiKeySecretJsonField:
+        process.env.ORGANIZER_VISION_API_KEY_SECRET_FIELD || 'OPENAI_API_KEY',
       inputCostPerMTok: float('ORGANIZER_VISION_INPUT_COST_PER_MTOK', 0.05),
       outputCostPerMTok: float('ORGANIZER_VISION_OUTPUT_COST_PER_MTOK', 0.4),
       maxOutputTokens: int('ORGANIZER_VISION_MAX_OUTPUT_TOKENS', 300),

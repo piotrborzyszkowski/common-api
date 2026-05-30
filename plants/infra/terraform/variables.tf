@@ -138,3 +138,9 @@ variable "organizer_vision_model" {
   type        = string
   default     = "gpt-5.4-nano"
 }
+
+variable "organizer_openai_secret_name" {
+  description = "Secrets Manager secret name holding the organizer OpenAI provider key. Provision/populate the value out-of-band (scripts/deploy/set-openai-secret.sh); never commit it."
+  type        = string
+  default     = "common-api/dev/organizer/openai"
+}

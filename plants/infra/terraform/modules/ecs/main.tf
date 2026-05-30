@@ -1,5 +1,3 @@
-data "aws_caller_identity" "current" {}
-
 resource "aws_ecs_cluster" "main" {
   name = "common-api-${var.environment}"
 
@@ -129,21 +127,19 @@ resource "aws_iam_role_policy" "ecs_task_ssm" {
   })
 }
 
-# The execution role pulls container `secrets` from SSM at task launch, so it
-# needs read access to the organizer vision API key parameter specifically.
-resource "aws_iam_role_policy" "ecs_execution_ssm_secrets" {
-  name = "common-api-${var.environment}-execution-ssm-secrets"
-  role = aws_iam_role.ecs_execution.id
+# The organizer task fetches the OpenAI provider key from Secrets Manager at
+# runtime using its task role (not via ECS `secrets` injection), so the task
+# role — not the execution role — needs GetSecretValue on that one secret.
+resource "aws_iam_role_policy" "ecs_task_organizer_openai_secret" {
+  name = "common-api-${var.environment}-organizer-openai-secret"
+  role = aws_iam_role.ecs_task.id
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Allow"
-      Action = [
-        "ssm:GetParameters",
-        "ssm:GetParameter",
-      ]
-      Resource = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/common-api/${var.environment}/organizer/*"
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = var.organizer_openai_secret_arn
     }]
   })
 }
@@ -235,6 +231,9 @@ resource "aws_ecs_task_definition" "app" {
       image     = var.organizer_container_image
       essential = true
 
+      # Only non-sensitive identifiers here. The OpenAI key itself is fetched at
+      # runtime from Secrets Manager by the app using the task role — its value
+      # is never placed in the environment or task definition.
       environment = [
         { name = "NODE_ENV", value = var.environment },
         { name = "PORT", value = "3003" },
@@ -243,15 +242,7 @@ resource "aws_ecs_task_definition" "app" {
         { name = "ORGANIZER_APP_KEYS_SSM_PARAM", value = var.organizer_app_keys_ssm_param },
         { name = "ORGANIZER_VISION_PROVIDER", value = "openai" },
         { name = "ORGANIZER_VISION_MODEL", value = var.organizer_vision_model },
-      ]
-
-      # Vision API key is injected from SSM by the execution role — never baked
-      # into the image or task definition in plaintext.
-      secrets = [
-        {
-          name      = "ORGANIZER_VISION_API_KEY"
-          valueFrom = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/common-api/${var.environment}/organizer/vision-api-key"
-        },
+        { name = "ORGANIZER_VISION_API_KEY_SECRET_ID", value = var.organizer_openai_secret_name },
       ]
 
       logConfiguration = local.log_config
