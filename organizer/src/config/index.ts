@@ -39,10 +39,11 @@ export interface VisionConfig {
   /**
    * Reasoning effort for gpt-5.x-style models. Image categorization is a simple
    * classification task that needs no chain-of-thought, so we default to
-   * 'minimal' — this keeps the model fast/cheap and stops reasoning tokens from
-   * eating the output budget. Ignored by models that don't support it.
+   * 'none' — this keeps the model fast/cheap and stops reasoning tokens from
+   * eating the output budget. Supported values vary by model (e.g.
+   * none|low|medium|high|xhigh); ignored by models without reasoning support.
    */
-  reasoningEffort: 'minimal' | 'low' | 'medium' | 'high';
+  reasoningEffort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 }
 
 export interface TaxonomyLimits {
@@ -139,7 +140,7 @@ export function loadConfig(): Config {
       maxOutputTokens: int('ORGANIZER_VISION_MAX_OUTPUT_TOKENS', 300),
       reasoningEffort:
         (process.env.ORGANIZER_VISION_REASONING_EFFORT as VisionConfig['reasoningEffort']) ||
-        'minimal',
+        'none',
     },
 
     taxonomy: {

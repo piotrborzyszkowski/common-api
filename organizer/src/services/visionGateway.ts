@@ -174,8 +174,8 @@ async function recognizeOpenAI(input: VisionInput, cfg: VisionConfig): Promise<V
       // Simple image classification needs no chain-of-thought; 'minimal' keeps
       // the model fast/cheap and stops reasoning from consuming the output
       // budget. Older models without reasoning support ignore this field.
-      // Cast: the pinned SDK's ReasoningEffort type predates 'minimal', which
-      // the API accepts.
+      // Cast: the pinned SDK's ReasoningEffort type predates values like 'none'
+      // and 'xhigh' that the API accepts.
       reasoning_effort: cfg.reasoningEffort as 'low' | 'medium' | 'high',
       response_format: { type: 'json_object' },
       messages: [
