@@ -124,7 +124,7 @@ export function loadConfig(): Config {
     maxImageEdge: int('ORGANIZER_MAX_IMAGE_EDGE', 384),
     maxUploadBytes: int('ORGANIZER_MAX_UPLOAD_BYTES', 10 * 1024 * 1024),
 
-    minCertainty: float('ORGANIZER_MIN_CERTAINTY', 0.35),
+    minCertainty: float('ORGANIZER_MIN_CERTAINTY', 0.6),
     maxTags: int('ORGANIZER_MAX_TAGS', 5),
 
     vision: {
