@@ -41,13 +41,25 @@ const SYSTEM_PROMPT = [
   '  "recognized": boolean,        // false if no clear single object',
   '  "suggestedName": string|null, // short human name, e.g. "Phillips screwdriver"',
   '  "category": string|null,      // ONE broad category',
-  '  "tags": string[],             // up to 5 short descriptive tags',
+  '  "tags": string[],             // 0 to 5 highly distinctive tags (see rules)',
   '  "certainty": number           // your confidence 0..1',
   '}',
   'Rules:',
   '- Prefer reusing a value from the provided existing categories/tags when it',
   '  reasonably fits. Only invent a new value when none fits.',
-  '- category is a single value; tags are at most 5, lowercase, no duplicates.',
+  '- category is a single broad value; lowercase, no duplicates.',
+  'Tag quality is the priority. Each tag must be HIGH-INFORMATION and stand on',
+  'its own — it should meaningfully help identify or find THIS specific item.',
+  '- Return only strongly distinctive tags. Quality over quantity: 0-5 tags,',
+  '  and FEWER is better than padding. Do NOT emit 5 if only 2 are strong.',
+  '- A good tag narrows down what the object is (e.g. "sedan", "espresso machine",',
+  '  "cordless drill", "hardcover book").',
+  '- AVOID low-information / generic descriptors that apply to countless items:',
+  '  bare colors ("black"), vague adjectives ("classic", "vintage", "nice", "old"),',
+  '  or anything only meaningful when combined with other tags. Omit them.',
+  '- Each tag must be useful even if it were the ONLY tag shown. If a tag fails',
+  '  that test, drop it.',
+  '- tags: lowercase, no duplicates, most distinctive first.',
   '- If you cannot recognize a clear object, set recognized=false and certainty low.',
 ].join('\n');
 
@@ -63,7 +75,9 @@ function buildUserPrompt(candidates: CandidateSet): string {
     'Existing tags (reuse when fitting):',
     tags,
     '',
-    'Identify the main object in the image and respond with the JSON object only.',
+    'Identify the main object in the image. Return only highly distinctive tags',
+    '(0-5, fewer is fine) — skip generic colors/adjectives. Respond with the JSON',
+    'object only.',
   ].join('\n');
 }
 
