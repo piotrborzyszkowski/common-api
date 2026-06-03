@@ -36,6 +36,13 @@ export interface VisionConfig {
   outputCostPerMTok: number;
   /** Hard ceiling on output tokens. */
   maxOutputTokens: number;
+  /**
+   * Reasoning effort for gpt-5.x-style models. Image categorization is a simple
+   * classification task that needs no chain-of-thought, so we default to
+   * 'minimal' — this keeps the model fast/cheap and stops reasoning tokens from
+   * eating the output budget. Ignored by models that don't support it.
+   */
+  reasoningEffort: 'minimal' | 'low' | 'medium' | 'high';
 }
 
 export interface TaxonomyLimits {
@@ -130,6 +137,9 @@ export function loadConfig(): Config {
       inputCostPerMTok: float('ORGANIZER_VISION_INPUT_COST_PER_MTOK', 0.05),
       outputCostPerMTok: float('ORGANIZER_VISION_OUTPUT_COST_PER_MTOK', 0.4),
       maxOutputTokens: int('ORGANIZER_VISION_MAX_OUTPUT_TOKENS', 300),
+      reasoningEffort:
+        (process.env.ORGANIZER_VISION_REASONING_EFFORT as VisionConfig['reasoningEffort']) ||
+        'minimal',
     },
 
     taxonomy: {

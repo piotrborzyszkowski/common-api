@@ -171,6 +171,12 @@ async function recognizeOpenAI(input: VisionInput, cfg: VisionConfig): Promise<V
       // Newer OpenAI models (gpt-5.x and later) reject `max_tokens` and require
       // `max_completion_tokens`. The SDK types still allow both.
       max_completion_tokens: cfg.maxOutputTokens,
+      // Simple image classification needs no chain-of-thought; 'minimal' keeps
+      // the model fast/cheap and stops reasoning from consuming the output
+      // budget. Older models without reasoning support ignore this field.
+      // Cast: the pinned SDK's ReasoningEffort type predates 'minimal', which
+      // the API accepts.
+      reasoning_effort: cfg.reasoningEffort as 'low' | 'medium' | 'high',
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
