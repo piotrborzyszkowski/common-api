@@ -18,6 +18,7 @@
 import OpenAI from 'openai';
 import { loadConfig, VisionConfig } from '../config';
 import { logger } from '../config/logger';
+import { ApiError } from '../errors';
 import { RecognitionResult, RecognitionTelemetry } from '../models/recognition';
 import { CandidateSet } from './taxonomyService';
 import { getOpenAiApiKey } from './openAiSecret';
@@ -163,24 +164,43 @@ async function recognizeOpenAI(input: VisionInput, cfg: VisionConfig): Promise<V
   const client = await getOpenAI(cfg);
   const start = Date.now();
 
-  const completion = await client.chat.completions.create({
-    model: cfg.model,
-    max_tokens: cfg.maxOutputTokens,
-    response_format: { type: 'json_object' },
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: buildUserPrompt(input.candidates) },
-          {
-            type: 'image_url',
-            image_url: { url: `data:${input.mimeType};base64,${input.imageBase64}` },
-          },
-        ],
-      },
-    ],
-  });
+  let completion;
+  try {
+    completion = await client.chat.completions.create({
+      model: cfg.model,
+      // Newer OpenAI models (gpt-5.x and later) reject `max_tokens` and require
+      // `max_completion_tokens`. The SDK types still allow both.
+      max_completion_tokens: cfg.maxOutputTokens,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: buildUserPrompt(input.candidates) },
+            {
+              type: 'image_url',
+              image_url: { url: `data:${input.mimeType};base64,${input.imageBase64}` },
+            },
+          ],
+        },
+      ],
+    });
+  } catch (err) {
+    // Surface provider failures (quota/rate limit/bad request/etc.) as a clear
+    // upstream error rather than a generic 500 that looks like our bug.
+    const status = (err as { status?: number }).status;
+    logger.warn('Vision provider request failed', {
+      provider: 'openai',
+      model: cfg.model,
+      status,
+      error: (err as Error).message,
+    });
+    throw ApiError.upstream('Vision model request failed', {
+      status,
+      providerMessage: (err as Error).message,
+    });
+  }
 
   const latencyMs = Date.now() - start;
   const text = completion.choices[0]?.message?.content || '';
