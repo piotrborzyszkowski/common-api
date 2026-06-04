@@ -101,6 +101,9 @@ resource "aws_iam_role_policy" "ecs_task_dynamodb" {
         "${var.chores_dynamodb_chores_table_arn}/index/*",
         var.chores_dynamodb_instances_table_arn,
         "${var.chores_dynamodb_instances_table_arn}/index/*",
+        # Organizer table
+        var.organizer_taxonomy_table_arn,
+        "${var.organizer_taxonomy_table_arn}/index/*",
       ]
     }]
   })
@@ -120,6 +123,23 @@ resource "aws_iam_role_policy" "ecs_task_ssm" {
         "ssm:GetParametersByPath",
       ]
       Resource = "arn:aws:ssm:${var.aws_region}:*:parameter/common-api/${var.environment}/*"
+    }]
+  })
+}
+
+# The organizer task fetches the OpenAI provider key from Secrets Manager at
+# runtime using its task role (not via ECS `secrets` injection), so the task
+# role — not the execution role — needs GetSecretValue on that one secret.
+resource "aws_iam_role_policy" "ecs_task_organizer_openai_secret" {
+  name = "common-api-${var.environment}-organizer-openai-secret"
+  role = aws_iam_role.ecs_task.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = var.organizer_openai_secret_arn
     }]
   })
 }
@@ -158,6 +178,7 @@ resource "aws_ecs_task_definition" "app" {
       dependsOn = [
         { containerName = "plants-api", condition = "START" },
         { containerName = "chores-api", condition = "START" },
+        { containerName = "organizer-api", condition = "START" },
       ]
 
       logConfiguration = local.log_config
@@ -199,6 +220,29 @@ resource "aws_ecs_task_definition" "app" {
         { name = "DYNAMODB_TABLE_KIDS", value = var.chores_dynamodb_kids_table_name },
         { name = "DYNAMODB_TABLE_CHORES", value = var.chores_dynamodb_chores_table_name },
         { name = "DYNAMODB_TABLE_CHORE_INSTANCES", value = var.chores_dynamodb_instances_table_name },
+      ]
+
+      logConfiguration = local.log_config
+    },
+
+    # organizer-api — listens on port 3003
+    {
+      name      = "organizer-api"
+      image     = var.organizer_container_image
+      essential = true
+
+      # Only non-sensitive identifiers here. The OpenAI key itself is fetched at
+      # runtime from Secrets Manager by the app using the task role — its value
+      # is never placed in the environment or task definition.
+      environment = [
+        { name = "NODE_ENV", value = var.environment },
+        { name = "PORT", value = "3003" },
+        { name = "AWS_REGION", value = var.aws_region },
+        { name = "DYNAMODB_TAXONOMY_TABLE", value = var.organizer_taxonomy_table_name },
+        { name = "ORGANIZER_APP_KEYS_SSM_PARAM", value = var.organizer_app_keys_ssm_param },
+        { name = "ORGANIZER_VISION_PROVIDER", value = "openai" },
+        { name = "ORGANIZER_VISION_MODEL", value = var.organizer_vision_model },
+        { name = "ORGANIZER_VISION_API_KEY_SECRET_ID", value = var.organizer_openai_secret_name },
       ]
 
       logConfiguration = local.log_config

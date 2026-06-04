@@ -30,6 +30,20 @@ module "chores_dynamodb" {
   instances_table_name = var.chores_instances_table_name
 }
 
+module "organizer_dynamodb" {
+  source = "./modules/organizer_dynamodb"
+
+  environment         = var.environment
+  taxonomy_table_name = var.organizer_taxonomy_table_name
+}
+
+module "organizer_secrets" {
+  source = "./modules/organizer_secrets"
+
+  environment = var.environment
+  secret_name = var.organizer_openai_secret_name
+}
+
 module "plants_cognito" {
   source = "./modules/cognito"
 
@@ -55,9 +69,10 @@ module "ecs" {
   task_cpu       = var.task_cpu
   task_memory    = var.task_memory
 
-  nginx_container_image  = var.nginx_container_image
-  plants_container_image = var.plants_container_image
-  chores_container_image = var.chores_container_image
+  nginx_container_image     = var.nginx_container_image
+  plants_container_image    = var.plants_container_image
+  chores_container_image    = var.chores_container_image
+  organizer_container_image = var.organizer_container_image
 
   domain_name = "${var.service_subdomain}.${var.domain_name}"
 
@@ -84,6 +99,20 @@ module "ecs" {
   # Chores Cognito
   chores_cognito_user_pool_id = module.chores_cognito.user_pool_id
   chores_cognito_client_id    = module.chores_cognito.app_client_id
+
+  # Organizer DynamoDB
+  organizer_taxonomy_table_name = module.organizer_dynamodb.taxonomy_table_name
+  organizer_taxonomy_table_arn  = module.organizer_dynamodb.taxonomy_table_arn
+
+  # Organizer auth (SSM parameter holding valid mobile-app keys — kept separate
+  # from the OpenAI provider secret below)
+  organizer_app_keys_ssm_param = var.organizer_app_keys_ssm_param
+  organizer_vision_model       = var.organizer_vision_model
+
+  # Organizer OpenAI provider key (AWS Secrets Manager, fetched at runtime by
+  # the task IAM role)
+  organizer_openai_secret_arn  = module.organizer_secrets.openai_secret_arn
+  organizer_openai_secret_name = module.organizer_secrets.openai_secret_name
 }
 
 module "dns_lambda" {

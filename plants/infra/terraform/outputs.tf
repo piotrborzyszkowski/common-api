@@ -72,6 +72,16 @@ output "chores_cognito_app_client_id" {
   value = module.chores_cognito.app_client_id
 }
 
+# Organizer outputs
+output "organizer_taxonomy_table_name" {
+  value = module.organizer_dynamodb.taxonomy_table_name
+}
+
+output "organizer_openai_secret_name" {
+  description = "Secrets Manager secret name for the organizer OpenAI key. Populate its value with scripts/deploy/set-openai-secret.sh."
+  value       = module.organizer_secrets.openai_secret_name
+}
+
 output "vpc_id" {
   description = "VPC ID"
   value       = module.networking.vpc_id

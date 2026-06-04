@@ -65,6 +65,12 @@ variable "chores_container_image" {
   default     = "common-api/chores:latest"
 }
 
+variable "organizer_container_image" {
+  description = "Docker image URI for the organizer-api container"
+  type        = string
+  default     = "common-api/organizer:latest"
+}
+
 # Plants DynamoDB
 variable "dynamodb_main_table_name" {
   description = "Name for the plants main DynamoDB table"
@@ -112,4 +118,29 @@ variable "chores_instances_table_name" {
   description = "Name for the chores instances DynamoDB table"
   type        = string
   default     = "chores_instances"
+}
+
+# Organizer
+variable "organizer_taxonomy_table_name" {
+  description = "Name for the organizer taxonomy DynamoDB table"
+  type        = string
+  default     = "organizer_taxonomy"
+}
+
+variable "organizer_app_keys_ssm_param" {
+  description = "SSM Parameter Store path holding the organizer app keys (JSON array or CSV). Provision the value out-of-band as a SecureString; never commit keys."
+  type        = string
+  default     = "/common-api/dev/organizer/app-keys"
+}
+
+variable "organizer_vision_model" {
+  description = "Vision model id for organizer recognition (OpenAI-compatible)"
+  type        = string
+  default     = "gpt-5.4-nano"
+}
+
+variable "organizer_openai_secret_name" {
+  description = "Secrets Manager secret name holding the organizer OpenAI provider key. Provision/populate the value out-of-band (scripts/deploy/set-openai-secret.sh); never commit it."
+  type        = string
+  default     = "common-api/dev/organizer/openai"
 }
