@@ -35,35 +35,17 @@ export interface VisionOutput {
 }
 
 const SYSTEM_PROMPT = [
-  'You identify a single physical object in a photo for a home organizer app.',
-  'Return ONLY JSON matching this schema:',
-  '{',
-  '  "recognized": boolean,        // false if no clear single object',
-  '  "suggestedName": string|null, // short human name, e.g. "Phillips screwdriver"',
-  '  "category": string|null,      // ONE broad category',
-  '  "tags": string[],             // 0 to 5 highly distinctive tags (see rules)',
-  '  "certainty": number           // your confidence 0..1',
-  '}',
+  'Identify the single main physical object in a photo for a home organizer app.',
+  'Return ONLY JSON: {"recognized":bool, "suggestedName":str|null, "category":str|null, "tags":str[], "certainty":0..1}',
   'Rules:',
-  '- Prefer reusing a value from the provided existing categories/tags when it',
-  '  reasonably fits. Only invent a new value when none fits.',
-  '- category is a single broad value; lowercase, no duplicates.',
-  'Tag quality is the priority. Judge every tag RELATIVE TO THE CATEGORY: a good',
-  'tag distinguishes THIS item from other items in the same category.',
-  '- Keep a tag only if it narrows down which item this is within its category.',
-  '  Ask: "do most things in this category also have this trait?" If yes, it adds',
-  '  nothing — drop it.',
-  '  Examples: category "vehicles" + "black" -> bad (most vehicles can be black);',
-  '  "vehicles" + "vintage" -> ok (splits vehicles into a real subset).',
-  '  category "drill" + "cordless"/"battery" -> good (real distinguishing axis);',
-  '  "drill" + "yellow" -> bad (color says nothing useful about the drill).',
-  '- Bare colors and vague adjectives ("nice", "old", "classic") are almost never',
-  '  good tags because they rarely narrow down within a category. Omit them unless',
-  '  the trait is genuinely defining for that category.',
-  '- Quality over quantity: 0-5 tags, FEWER is better than padding. Do NOT emit 5',
-  '  if only 2 actually narrow things down.',
-  '- tags: lowercase, no duplicates, most distinctive first.',
-  '- If you cannot recognize a clear object, set recognized=false and certainty low.',
+  '- Reuse a provided existing category/tag when it reasonably fits; otherwise invent one.',
+  '- category: ONE broad value, lowercase.',
+  '- tags: 0-5, lowercase, no duplicates, most distinctive first. Keep a tag ONLY',
+  '  if it distinguishes this item from others in the SAME category. Drop traits',
+  '  most items in the category share. Fewer strong tags beats padding.',
+  '  e.g. vehicles+black bad, vehicles+vintage ok; drill+cordless good, drill+yellow bad.',
+  '- Bare colors/vague adjectives (nice, old, classic) are almost never good tags.',
+  '- If no clear single object, set recognized=false and certainty low.',
 ].join('\n');
 
 function buildUserPrompt(candidates: CandidateSet): string {
@@ -72,15 +54,8 @@ function buildUserPrompt(candidates: CandidateSet): string {
     : '(none yet)';
   const tags = candidates.tags.length ? candidates.tags.join(', ') : '(none yet)';
   return [
-    'Existing categories (reuse when fitting):',
-    cats,
-    '',
-    'Existing tags (reuse when fitting):',
-    tags,
-    '',
-    'Identify the main object in the image. Return only highly distinctive tags',
-    '(0-5, fewer is fine) — skip generic colors/adjectives. Respond with the JSON',
-    'object only.',
+    `Existing categories (reuse when fitting): ${cats}`,
+    `Existing tags (reuse when fitting): ${tags}`,
   ].join('\n');
 }
 

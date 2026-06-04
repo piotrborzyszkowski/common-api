@@ -37,11 +37,11 @@ export interface VisionConfig {
   /** Hard ceiling on output tokens. */
   maxOutputTokens: number;
   /**
-   * Reasoning effort for gpt-5.x-style models. Image categorization is a simple
-   * classification task that needs no chain-of-thought, so we default to
-   * 'none' — this keeps the model fast/cheap and stops reasoning tokens from
-   * eating the output budget. Supported values vary by model (e.g.
-   * none|low|medium|high|xhigh); ignored by models without reasoning support.
+   * Reasoning effort for gpt-5.x-style models. Default 'low' — a little
+   * reasoning measurably improves categorization quality while staying fast and
+   * cheap; 'none' is also fine if you want minimum latency/cost. Supported
+   * values vary by model (e.g. none|low|medium|high|xhigh); ignored by models
+   * without reasoning support.
    */
   reasoningEffort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 }
@@ -140,7 +140,7 @@ export function loadConfig(): Config {
       maxOutputTokens: int('ORGANIZER_VISION_MAX_OUTPUT_TOKENS', 300),
       reasoningEffort:
         (process.env.ORGANIZER_VISION_REASONING_EFFORT as VisionConfig['reasoningEffort']) ||
-        'none',
+        'low',
     },
 
     taxonomy: {
