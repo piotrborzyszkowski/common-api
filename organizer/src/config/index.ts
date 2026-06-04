@@ -81,9 +81,12 @@ export interface Config {
     ssmKeysParam: string;
     /** Comma-separated fallback keys for local/dev when SSM is unavailable. */
     envKeys: string[];
-    /** Sliding-window rate limit per app key. */
-    rateLimitWindowMs: number;
-    rateLimitMax: number;
+    /** Per-device (X-Device-Id) sliding-window limit. */
+    rateLimitDeviceWindowMs: number;
+    rateLimitDeviceMax: number;
+    /** Per-IP sliding-window limit — backstop against distributed floods. */
+    rateLimitIpWindowMs: number;
+    rateLimitIpMax: number;
   };
 }
 
@@ -158,8 +161,10 @@ export function loadConfig(): Config {
         .split(',')
         .map((k) => k.trim())
         .filter(Boolean),
-      rateLimitWindowMs: int('ORGANIZER_RATE_LIMIT_WINDOW_MS', 60_000),
-      rateLimitMax: int('ORGANIZER_RATE_LIMIT_MAX', 60),
+      rateLimitDeviceWindowMs: int('ORGANIZER_RATE_LIMIT_DEVICE_WINDOW_MS', 1_000),
+      rateLimitDeviceMax: int('ORGANIZER_RATE_LIMIT_DEVICE_MAX', 1),
+      rateLimitIpWindowMs: int('ORGANIZER_RATE_LIMIT_IP_WINDOW_MS', 1_000),
+      rateLimitIpMax: int('ORGANIZER_RATE_LIMIT_IP_MAX', 10),
     },
   };
 

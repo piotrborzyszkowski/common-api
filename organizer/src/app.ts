@@ -10,6 +10,7 @@ import recognitionRouter from './routes/v1/recognition';
 const app = express();
 const config = loadConfig();
 
+app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json({ limit: config.maxUploadBytes + 1024 * 1024 }));
 app.use(requestLogging);
