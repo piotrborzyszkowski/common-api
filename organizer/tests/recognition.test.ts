@@ -12,6 +12,9 @@ process.env.DYNAMODB_TAXONOMY_TABLE = 'organizer_taxonomy_test';
 process.env.ORGANIZER_VISION_PROVIDER = 'mock';
 process.env.ORGANIZER_APP_KEYS = 'test-app-key';
 process.env.ORGANIZER_MIN_CERTAINTY = '0.35';
+// Keep IP bucket generous so happy-path tests (all sharing 127.0.0.1) never trip it.
+process.env.ORGANIZER_RATE_LIMIT_IP_MAX = '200';
+process.env.ORGANIZER_RATE_LIMIT_IP_WINDOW_MS = '1000';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 import app from '../src/app';
@@ -19,6 +22,7 @@ import { TAXONOMY_TABLE } from '../src/config/dynamodb';
 import { getCandidates, recordValue } from '../src/services/taxonomyService';
 import { resetKeyCache } from '../src/services/appKeyStore';
 import { resetRateLimit } from '../src/middleware/rateLimit';
+import { resetConfig } from '../src/config';
 
 const APP_KEY = 'test-app-key';
 
@@ -87,9 +91,12 @@ afterAll(async () => {
   }
 });
 
+const DEVICE_ID = 'test-device-uuid-1';
+
 beforeEach(() => {
   resetKeyCache();
   resetRateLimit();
+  resetConfig();
 });
 
 describe('health', () => {
@@ -105,6 +112,7 @@ describe('app-level auth', () => {
   it('rejects requests without an app key', async () => {
     const res = await request(app)
       .post('/v1/recognition/recognize')
+      .set('X-Device-Id', DEVICE_ID)
       .send({ image: ONE_PX_PNG });
     expect(res.status).toBe(401);
     expect(res.body.code).toBe('unauthorized');
@@ -114,6 +122,7 @@ describe('app-level auth', () => {
     const res = await request(app)
       .post('/v1/recognition/recognize')
       .set('X-App-Key', 'wrong')
+      .set('X-Device-Id', DEVICE_ID)
       .send({ image: ONE_PX_PNG });
     expect(res.status).toBe(401);
   });
@@ -122,6 +131,7 @@ describe('app-level auth', () => {
     const res = await request(app)
       .post('/v1/recognition/recognize')
       .set('Authorization', `AppKey ${APP_KEY}`)
+      .set('X-Device-Id', DEVICE_ID)
       .send({ image: ONE_PX_PNG });
     expect(res.status).toBe(200);
   });
@@ -132,6 +142,7 @@ describe('POST /v1/recognition/recognize', () => {
     const res = await request(app)
       .post('/v1/recognition/recognize')
       .set('X-App-Key', APP_KEY)
+      .set('X-Device-Id', DEVICE_ID)
       .send({});
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('bad_request');
@@ -141,6 +152,7 @@ describe('POST /v1/recognition/recognize', () => {
     const res = await request(app)
       .post('/v1/recognition/recognize')
       .set('X-App-Key', APP_KEY)
+      .set('X-Device-Id', DEVICE_ID)
       .send({ image: ONE_PX_PNG });
 
     expect(res.status).toBe(200);
@@ -164,6 +176,7 @@ describe('POST /v1/recognition/recognize', () => {
     await request(app)
       .post('/v1/recognition/recognize')
       .set('X-App-Key', APP_KEY)
+      .set('X-Device-Id', DEVICE_ID)
       .send({ image: ONE_PX_PNG });
 
     // mock provider falls back to "miscellaneous" / "unsorted" on an empty taxonomy
@@ -178,9 +191,80 @@ describe('POST /v1/recognition/recognize', () => {
     const res = await request(app)
       .post('/v1/recognition/recognize')
       .set('X-App-Key', APP_KEY)
+      .set('X-Device-Id', DEVICE_ID)
       .send({ image: garbage });
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('bad_request');
+  });
+});
+
+describe('rate limiting', () => {
+  it('rejects requests missing X-Device-Id with 400', async () => {
+    const res = await request(app)
+      .post('/v1/recognition/recognize')
+      .set('X-App-Key', APP_KEY)
+      .send({ image: ONE_PX_PNG });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('bad_request');
+  });
+
+  it('enforces per-device limit: 2nd request with same device ID returns 429', async () => {
+    process.env.ORGANIZER_RATE_LIMIT_DEVICE_MAX = '1';
+    process.env.ORGANIZER_RATE_LIMIT_DEVICE_WINDOW_MS = '1000';
+
+    const first = await request(app)
+      .post('/v1/recognition/recognize')
+      .set('X-App-Key', APP_KEY)
+      .set('X-Device-Id', 'device-a')
+      .send({ image: ONE_PX_PNG });
+    expect(first.status).toBe(200);
+
+    const second = await request(app)
+      .post('/v1/recognition/recognize')
+      .set('X-App-Key', APP_KEY)
+      .set('X-Device-Id', 'device-a')
+      .send({ image: ONE_PX_PNG });
+    expect(second.status).toBe(429);
+    expect(second.body.code).toBe('rate_limited');
+  });
+
+  it('device buckets are isolated: different device IDs do not share quota', async () => {
+    process.env.ORGANIZER_RATE_LIMIT_DEVICE_MAX = '1';
+    process.env.ORGANIZER_RATE_LIMIT_DEVICE_WINDOW_MS = '1000';
+
+    const resA = await request(app)
+      .post('/v1/recognition/recognize')
+      .set('X-App-Key', APP_KEY)
+      .set('X-Device-Id', 'device-b')
+      .send({ image: ONE_PX_PNG });
+    expect(resA.status).toBe(200);
+
+    const resB = await request(app)
+      .post('/v1/recognition/recognize')
+      .set('X-App-Key', APP_KEY)
+      .set('X-Device-Id', 'device-c')
+      .send({ image: ONE_PX_PNG });
+    expect(resB.status).toBe(200);
+  });
+
+  it('enforces per-IP limit: request over the IP cap returns 429', async () => {
+    process.env.ORGANIZER_RATE_LIMIT_IP_MAX = '1';
+    process.env.ORGANIZER_RATE_LIMIT_IP_WINDOW_MS = '1000';
+
+    const first = await request(app)
+      .post('/v1/recognition/recognize')
+      .set('X-App-Key', APP_KEY)
+      .set('X-Device-Id', 'device-d')
+      .send({ image: ONE_PX_PNG });
+    expect(first.status).toBe(200);
+
+    const second = await request(app)
+      .post('/v1/recognition/recognize')
+      .set('X-App-Key', APP_KEY)
+      .set('X-Device-Id', 'device-e')
+      .send({ image: ONE_PX_PNG });
+    expect(second.status).toBe(429);
+    expect(second.body.code).toBe('rate_limited');
   });
 });
 
