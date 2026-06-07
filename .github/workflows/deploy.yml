@@ -1,0 +1,85 @@
+name: Deploy
+
+# Deploys the full stack (nginx + plants + chores + organizer) to AWS on every
+# merge to master. A build gate runs first; deploy only proceeds if it passes.
+# Can also be triggered manually from the Actions tab.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# Never run two deploys at once — they'd fight over the Terraform state lock.
+# A new push queues behind the in-flight deploy rather than cancelling it.
+concurrency:
+  group: deploy-master
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  ENVIRONMENT: ${{ vars.DEPLOY_ENVIRONMENT || 'dev' }}
+
+jobs:
+  # ── Gate: every TypeScript service must compile before we ship anything ─────
+  build:
+    name: Build (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        service: [plants, chores, organizer]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ${{ matrix.service }}/package-lock.json
+      - name: Install
+        working-directory: ${{ matrix.service }}
+        run: npm ci
+      - name: Build (tsc)
+        working-directory: ${{ matrix.service }}
+        run: npm run build
+
+  # ── Deploy: build + push images, terraform apply, smoke-test ────────────────
+  deploy:
+    name: Deploy to AWS
+    needs: build
+    runs-on: ubuntu-latest
+    # OIDC: mint short-lived AWS creds from GitHub's identity token — no
+    # long-lived AWS keys stored in the repo.
+    permissions:
+      id-token: write
+      contents: read
+    environment: ${{ vars.DEPLOY_ENVIRONMENT || 'dev' }}
+    env:
+      # Set the DEPLOY_DOMAIN repo variable to "" to deploy HTTP-only (no Route 53).
+      DOMAIN: ${{ vars.DEPLOY_DOMAIN || 'nobssoftware.eu' }}
+      SKIP_NS_WAIT: '1'   # non-interactive: never pause for NS delegation
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Bootstrap ECR + init remote state
+        run: ./scripts/deploy/10-bootstrap.sh
+
+      - name: Build and push images
+        run: ./scripts/deploy/20-build-and-push.sh
+
+      - name: Terraform apply
+        run: ./scripts/deploy/30-deploy.sh
+
+      - name: Smoke test
+        run: ./scripts/deploy/40-verify.sh

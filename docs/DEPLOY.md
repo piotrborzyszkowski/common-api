@@ -251,38 +251,26 @@ override sticks until the next `30-deploy.sh`.
 
 Way under the $40 target. The two biggest line items (Fargate task + public IPv4) are inseparable from the architecture — moving to "scale to zero" would require ALB + container start latency.
 
-## 9. Optional: minimal CI/CD (appendix)
+## 9. CI/CD: auto-deploy on merge to `master`
 
-Once the manual deploy works, drop this at `.github/workflows/deploy.yml`
-(out of scope for this task — included as a starting point only):
+This is now implemented — see **[CICD.md](CICD.md)** for the full runbook.
 
-```yaml
-name: Deploy
-on:
-  push: { branches: [main] }
-permissions:
-  id-token: write   # for OIDC; no long-lived AWS keys
-  contents: read
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::<ACCOUNT>:role/github-actions-deploy
-          aws-region: us-east-1
-      - uses: hashicorp/setup-terraform@v3
-        with: { terraform_version: 1.9.8 }
-      - run: ./scripts/deploy/20-build-and-push.sh
-      - run: ./scripts/deploy/30-deploy.sh
-      - run: ./scripts/deploy/40-verify.sh
-```
+- [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) builds,
+  pushes, and deploys on every merge to `master` (reusing the `10`→`40` scripts
+  above with `SKIP_NS_WAIT=1`).
+- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs the build gate
+  on pull requests.
 
-Prerequisites for that workflow: an OIDC trust between GitHub and your
-AWS account (one-time IAM setup), and Terraform state moved to the S3
-backend so the runner can read it. Both are well-documented; not done
-here.
+Two one-time AWS steps are required before the first CI deploy (both covered in
+CICD.md):
+
+1. **Shared Terraform state** — `./scripts/deploy/05-bootstrap-state.sh` creates
+   the S3 bucket + DynamoDB lock and migrates any local state. The backend is
+   wired as a partial `backend "s3"` block in `providers.tf`, configured at
+   init time by `lib.sh:tf_init`.
+2. **GitHub → AWS OIDC role** — `scripts/deploy/github-oidc/` (a standalone
+   `terraform apply`) creates the role the workflow assumes; set its `role_arn`
+   as the repo Actions variable `AWS_DEPLOY_ROLE_ARN`. No long-lived AWS keys.
 
 ## 10. Troubleshooting
 

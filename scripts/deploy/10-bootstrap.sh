@@ -16,8 +16,8 @@ if [[ ! -f terraform.tfvars ]]; then
   warn "Edit ${TF_DIR}/terraform.tfvars before continuing if you want a custom domain."
 fi
 
-log "terraform init..."
-terraform init -input=false
+log "terraform init (S3 backend)..."
+tf_init
 
 log "terraform apply -target=module.ecr (creates ECR repos only)..."
 terraform apply -input=false -auto-approve -target=module.ecr
