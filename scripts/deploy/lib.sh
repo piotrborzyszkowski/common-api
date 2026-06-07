@@ -43,3 +43,22 @@ aws_account_id() {
 ecr_registry() {
   echo "$(aws_account_id).dkr.ecr.${AWS_REGION}.amazonaws.com"
 }
+
+# ── Remote state (S3 + DynamoDB lock) ────────────────────────────────────────
+# Names derive from the account ID so they're globally unique with no per-account
+# editing. Override by exporting TF_STATE_BUCKET / TF_STATE_LOCK_TABLE / TF_STATE_KEY.
+tf_state_bucket()     { echo "${TF_STATE_BUCKET:-common-api-tfstate-$(aws_account_id)}"; }
+tf_state_lock_table() { echo "${TF_STATE_LOCK_TABLE:-common-api-tflock}"; }
+tf_state_key()        { echo "${TF_STATE_KEY:-${ENVIRONMENT}/terraform.tfstate}"; }
+
+# Initialise Terraform against the partial S3 backend declared in providers.tf.
+# -reconfigure keeps it idempotent across runs and fresh CI runners with no local
+# .terraform dir. The bucket + lock table must already exist (05-bootstrap-state.sh).
+tf_init() {
+  cd "${TF_DIR}"
+  terraform init -input=false -reconfigure \
+    -backend-config="bucket=$(tf_state_bucket)" \
+    -backend-config="key=$(tf_state_key)" \
+    -backend-config="region=${AWS_REGION}" \
+    -backend-config="dynamodb_table=$(tf_state_lock_table)"
+}
