@@ -24,7 +24,7 @@ Request body:
 | `version`    | integer | yes      | ≥ 1                                              |
 | `rating`     | integer | yes      | 1–5                                              |
 | `comment`    | string  | no       | ≤ `BAKING_MAX_COMMENT_LENGTH` (default 2000)     |
-| `bakeId`     | string  | no       | idempotency key; no whitespace, ≤ 100 chars      |
+| `bakeId`     | string  | no       | idempotency key; no whitespace, ≤ 256 chars      |
 
 Example:
 

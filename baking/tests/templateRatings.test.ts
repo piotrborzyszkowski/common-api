@@ -193,6 +193,7 @@ describe('POST /v1/template-ratings — validation', () => {
     ['rating above 5', { rating: 6 }],
     ['non-integer rating', { rating: 3.5 }],
     ['non-string comment', { comment: 123 }],
+    ['empty string comment', { comment: '' }],
   ];
 
   it.each(cases)('rejects %s with 400', async (_label, override) => {

@@ -16,6 +16,8 @@
 import { ApiError } from '../errors';
 
 export const TEMPLATE_ID_MAX_LENGTH = 100;
+/** bakeId is an opaque client idempotency key — it has its own (generous) cap. */
+const BAKE_ID_MAX_LENGTH = 256;
 
 export interface TemplateRatingInput {
   templateId: string;
@@ -71,6 +73,9 @@ export function parseTemplateRating(
     if (typeof comment !== 'string') {
       throw ApiError.badRequest('comment must be a string when provided');
     }
+    if (comment.length === 0) {
+      throw ApiError.badRequest('comment must not be empty when provided');
+    }
     if (comment.length > maxCommentLength) {
       throw ApiError.badRequest(`comment must be at most ${maxCommentLength} characters`);
     }
@@ -79,7 +84,16 @@ export function parseTemplateRating(
 
   let parsedBakeId: string | undefined;
   if (bakeId !== undefined && bakeId !== null) {
-    parsedBakeId = parseId(bakeId, 'bakeId');
+    if (typeof bakeId !== 'string' || bakeId.trim().length === 0) {
+      throw ApiError.badRequest('bakeId must be a non-empty string when provided');
+    }
+    if (/\s/.test(bakeId)) {
+      throw ApiError.badRequest('bakeId must not contain whitespace');
+    }
+    if (bakeId.length > BAKE_ID_MAX_LENGTH) {
+      throw ApiError.badRequest(`bakeId must be at most ${BAKE_ID_MAX_LENGTH} characters`);
+    }
+    parsedBakeId = bakeId;
   }
 
   return {

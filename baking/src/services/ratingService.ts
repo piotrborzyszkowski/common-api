@@ -20,7 +20,7 @@
  *   record.
  */
 import { randomUUID } from 'crypto';
-import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { UpdateCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { dynamoDb, RATINGS_TABLE } from '../config/dynamodb';
 import { TemplateRatingInput } from '../models/templateRating';
 
@@ -45,6 +45,10 @@ function sortKey(ratingId: string): string {
 /**
  * Upserts a rating and returns the stored record. The returned payload lets the
  * client confirm exactly which template version was recorded.
+ *
+ * Uses a single UpdateItem with `createdAt = if_not_exists(createdAt, :now)` to
+ * atomically preserve the original creation timestamp on overwrites without a
+ * prior GetItem (which would introduce a TOCTOU race under concurrent retries).
  */
 export async function submitRating(input: TemplateRatingInput): Promise<TemplateRatingRecord> {
   const ratingId = input.bakeId ?? randomUUID();
@@ -53,44 +57,69 @@ export async function submitRating(input: TemplateRatingInput): Promise<Template
   const pk = partitionKey(input.templateId, input.version);
   const sk = sortKey(ratingId);
 
-  // Preserve the original createdAt on overwrite; everything else is replaced.
-  let createdAt = now;
-  if (input.bakeId) {
-    const existing = await dynamoDb.send(
-      new GetCommand({ TableName: RATINGS_TABLE, Key: { PK: pk, SK: sk } }),
-    );
-    if (existing.Item?.createdAt) {
-      createdAt = existing.Item.createdAt as string;
-    }
-  }
-
-  const record: TemplateRatingRecord = {
-    ratingId,
-    templateId: input.templateId,
-    version: input.version,
-    rating: input.rating,
-    comment: input.comment,
-    createdAt,
-    updatedAt: now,
+  // `version` and `comment` are DynamoDB reserved words; alias both.
+  const setExpressions = [
+    'ratingId = :ratingId',
+    'templateId = :templateId',
+    '#version = :version',
+    'rating = :rating',
+    'updatedAt = :now',
+    'createdAt = if_not_exists(createdAt, :now)',
+  ];
+  const names: Record<string, string> = {
+    '#version': 'version',
+    '#comment': 'comment',
+  };
+  const values: Record<string, unknown> = {
+    ':ratingId': ratingId,
+    ':templateId': input.templateId,
+    ':version': input.version,
+    ':rating': input.rating,
+    ':now': now,
   };
 
-  await dynamoDb.send(
-    new PutCommand({
+  if (input.comment !== undefined) {
+    setExpressions.push('#comment = :comment');
+    values[':comment'] = input.comment;
+  }
+
+  // On an overwrite without a comment, remove the attribute so stale comments
+  // don't linger (matching PutItem semantics for the full item).
+  let updateExpression = `SET ${setExpressions.join(', ')}`;
+  if (input.comment === undefined) {
+    updateExpression += ' REMOVE #comment';
+  }
+
+  const result = await dynamoDb.send(
+    new UpdateCommand({
       TableName: RATINGS_TABLE,
-      Item: {
-        PK: pk,
-        SK: sk,
-        ...record,
-      },
+      Key: { PK: pk, SK: sk },
+      UpdateExpression: updateExpression,
+      ExpressionAttributeNames: names,
+      ExpressionAttributeValues: values,
+      ReturnValues: 'ALL_NEW',
     }),
   );
 
-  return record;
+  const attrs = result.Attributes!;
+  return {
+    ratingId: attrs.ratingId as string,
+    templateId: attrs.templateId as string,
+    version: attrs.version as number,
+    rating: attrs.rating as number,
+    comment: attrs.comment as string | undefined,
+    createdAt: attrs.createdAt as string,
+    updatedAt: attrs.updatedAt as string,
+  };
 }
 
 /**
- * Returns every rating recorded for a given template version. Backs later
- * analytics (average, count, recent comments); not yet exposed via HTTP.
+ * Returns ratings for a given template version (test helper + future analytics
+ * backing). Not yet exposed via HTTP.
+ *
+ * NOTE: does not paginate. DynamoDB returns at most 1 MB per Query call; a
+ * high-volume template version can silently truncate results. Add a
+ * LastEvaluatedKey loop before wiring this to an HTTP route.
  */
 export async function listRatings(
   templateId: string,
