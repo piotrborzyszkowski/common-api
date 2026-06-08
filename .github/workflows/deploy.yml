@@ -1,6 +1,6 @@
 name: Deploy
 
-# Deploys the full stack (nginx + plants + chores + organizer) to AWS on every
+# Deploys the full stack (nginx + plants + chores + organizer + baking) to AWS on every
 # merge to master. A build gate runs first; deploy only proceeds if it passes.
 # Can also be triggered manually from the Actions tab.
 on:
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        service: [plants, chores, organizer]
+        service: [plants, chores, organizer, baking]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

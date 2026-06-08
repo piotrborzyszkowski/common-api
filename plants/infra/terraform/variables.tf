@@ -71,6 +71,12 @@ variable "organizer_container_image" {
   default     = "common-api/organizer:latest"
 }
 
+variable "baking_container_image" {
+  description = "Docker image URI for the baking-api container"
+  type        = string
+  default     = "common-api/baking:latest"
+}
+
 # Plants DynamoDB
 variable "dynamodb_main_table_name" {
   description = "Name for the plants main DynamoDB table"
@@ -143,4 +149,17 @@ variable "organizer_openai_secret_name" {
   description = "Secrets Manager secret name holding the organizer OpenAI provider key. Provision/populate the value out-of-band (scripts/deploy/set-openai-secret.sh); never commit it."
   type        = string
   default     = "common-api/dev/organizer/openai"
+}
+
+# Baking
+variable "baking_ratings_table_name" {
+  description = "Name for the baking template ratings DynamoDB table"
+  type        = string
+  default     = "baking_template_ratings"
+}
+
+variable "baking_app_keys_ssm_param" {
+  description = "SSM Parameter Store path holding the baking app keys (JSON array or CSV). Provision the value out-of-band as a SecureString; never commit keys."
+  type        = string
+  default     = "/common-api/dev/baking/app-keys"
 }
