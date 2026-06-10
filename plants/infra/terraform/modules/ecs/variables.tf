@@ -139,3 +139,23 @@ variable "organizer_openai_secret_arn" {
 variable "organizer_openai_secret_name" {
   type = string
 }
+
+variable "organizer_flags_s3_bucket" {
+  type    = string
+  default = ""
+}
+
+variable "organizer_flags_s3_key" {
+  type    = string
+  default = ""
+}
+
+variable "organizer_metrics_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "datadog_agent_host" {
+  type    = string
+  default = ""
+}

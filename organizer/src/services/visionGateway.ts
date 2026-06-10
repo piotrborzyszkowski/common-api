@@ -19,7 +19,7 @@ import OpenAI from 'openai';
 import { loadConfig, VisionConfig } from '../config';
 import { logger } from '../config/logger';
 import { ApiError } from '../errors';
-import { RecognitionResult, RecognitionTelemetry } from '../models/recognition';
+import { AttemptTelemetry, RecognitionResult } from '../models/recognition';
 import { CandidateSet } from './taxonomyService';
 import { getOpenAiApiKey } from './openAiSecret';
 
@@ -31,7 +31,7 @@ export interface VisionInput {
 
 export interface VisionOutput {
   result: RecognitionResult;
-  telemetry: RecognitionTelemetry;
+  telemetry: AttemptTelemetry;
 }
 
 const SYSTEM_PROMPT = [
@@ -237,7 +237,47 @@ async function recognizeOpenAI(input: VisionInput, cfg: VisionConfig): Promise<V
 
 // ──────────────────────────── Mock provider ─────────────────────────────────
 
+/**
+ * Optional scripted outcomes for the mock provider, consumed one per call. Lets
+ * tests drive the retry path deterministically (e.g. ['fail','success'] = a
+ * failed first pass that recovers on retry). Empty queue → always 'success'.
+ */
+let mockOutcomeQueue: Array<'success' | 'fail'> = [];
+
+/** Test helper — script the next mock recognition outcomes (FIFO). */
+export function setMockOutcomes(outcomes: Array<'success' | 'fail'>): void {
+  mockOutcomeQueue = [...outcomes];
+}
+
 async function recognizeMock(input: VisionInput, cfg: VisionConfig): Promise<VisionOutput> {
+  const outcome = mockOutcomeQueue.shift() ?? 'success';
+
+  if (outcome === 'fail') {
+    // Below any sane min-certainty and recognized=false → a defined failure that
+    // the orchestrator treats as a retry trigger.
+    const result: RecognitionResult = {
+      recognized: false,
+      suggestedName: null,
+      category: null,
+      tags: [],
+      certainty: 0.1,
+    };
+    return {
+      result,
+      telemetry: {
+        provider: 'mock',
+        model: cfg.model,
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+        latencyMs: 1,
+        certainty: result.certainty,
+        fallback: false,
+      },
+    };
+  }
+
   // Deterministic: reuse the first existing candidate when present so tests can
   // assert taxonomy-reuse; otherwise emit a stable new value.
   const category = input.candidates.categories[0] || 'miscellaneous';
