@@ -28,9 +28,18 @@ interface RuleContext {
   text: string;
 }
 
-/** True if any of the phrases appears in the baker's text corpus. */
+/**
+ * True if any phrase appears in the baker's text corpus as a whole word/phrase.
+ *
+ * Uses word boundaries rather than naive substring matching so we don't get
+ * false positives like "inflate" → "flat", "stored" → "tore", or
+ * "condensed" → "dense".
+ */
 function mentions(ctx: RuleContext, phrases: string[]): boolean {
-  return phrases.some((p) => ctx.text.includes(p));
+  return phrases.some((p) => {
+    const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`\\b${escaped}\\b`).test(ctx.text);
+  });
 }
 
 type Rule = (ctx: RuleContext) => BakeHint | null;
@@ -139,7 +148,7 @@ const flatLoaf: Rule = (ctx) => {
     'flat',
     'spread out',
     'no oven spring',
-    'didn’t rise in the oven',
+    "didn't rise in the oven",
     'pancake',
     'no spring',
     'collapsed',
@@ -309,7 +318,9 @@ function buildTextCorpus(req: BakeAnalysisRequest): string {
   for (const o of req.metadata?.observations ?? []) parts.push(o);
   for (const p of req.stagePhotos) if (p.caption) parts.push(p.caption);
   if (req.recipe.notes) parts.push(req.recipe.notes);
-  return parts.join(' \n ').toLowerCase();
+  // Normalize typographic apostrophes so phrases like "didn't" match regardless
+  // of whether the client sent a straight or curly apostrophe.
+  return parts.join(' \n ').replace(/’/g, "'").toLowerCase();
 }
 
 export function analyzeBakeWithRules(req: BakeAnalysisRequest): BakeAnalysisResult {

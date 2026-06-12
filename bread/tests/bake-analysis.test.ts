@@ -238,6 +238,25 @@ describe('POST /v1/bake-analysis — rules engine (holistic hints)', () => {
     expect(res.body.result.warnings.some((w: string) => /crumb/i.test(w))).toBe(true);
   });
 
+  it('does not fire hints on substring look-alikes (inflated/stored/condensed)', async () => {
+    const res = await request(app)
+      .post('/v1/bake-analysis')
+      .send({
+        recipe: { hydrationPct: 70, leavening: { type: 'sourdough', amountPct: 18 }, saltPct: 2 },
+        stagePhotos: [
+          {
+            stage: 'crumb',
+            imageRef: { url: 'https://example.com/c.jpg' },
+            caption: 'dough inflated nicely, I stored the starter, crumb a touch condensed but even',
+          },
+        ],
+      });
+
+    expect(res.status).toBe(200);
+    // "inflated"→flat, "stored"→tore, "condensed"→dense must NOT match.
+    expect(res.body.result.hints).toHaveLength(0);
+  });
+
   it('returns no hints + a clean summary for an unremarkable bake', async () => {
     const res = await request(app)
       .post('/v1/bake-analysis')
