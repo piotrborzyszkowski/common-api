@@ -38,8 +38,13 @@ const SYSTEM_PROMPT = [
   'Identify the single main physical object in a photo for a home organizer app.',
   'Return ONLY JSON: {"recognized":bool, "suggestedName":str|null, "category":str|null, "tags":str[], "certainty":0..1}',
   'Rules:',
-  '- Reuse a provided existing category/tag when it reasonably fits; otherwise invent one.',
-  '- category: ONE broad value, lowercase.',
+  '- Prefer an accurate label over a familiar one. Reuse a provided existing',
+  '  category/tag ONLY when the item genuinely BELONGS to it, not merely relates',
+  '  to it. If none truly fits, invent a new one — do not stretch a category to',
+  '  cover a loosely-associated item.',
+  '  e.g. a cucumber is "produce"/"food", NOT "kitchenware" just because it is',
+  '  used in a kitchen; a blender IS "kitchenware".',
+  '- category: ONE broad value naming what the item fundamentally IS, lowercase.',
   '- tags: 0-5, lowercase, no duplicates, most distinctive first. Keep a tag ONLY',
   '  if it distinguishes this item from others in the SAME category. Drop traits',
   '  most items in the category share. Fewer strong tags beats padding.',
@@ -54,8 +59,8 @@ function buildUserPrompt(candidates: CandidateSet): string {
     : '(none yet)';
   const tags = candidates.tags.length ? candidates.tags.join(', ') : '(none yet)';
   return [
-    `Existing categories (reuse when fitting): ${cats}`,
-    `Existing tags (reuse when fitting): ${tags}`,
+    `Existing categories (reuse ONLY if the item truly belongs; else invent): ${cats}`,
+    `Existing tags (reuse ONLY if truly applicable; else invent): ${tags}`,
   ].join('\n');
 }
 
