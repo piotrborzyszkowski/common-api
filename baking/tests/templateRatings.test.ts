@@ -121,14 +121,14 @@ describe('POST /v1/template-ratings — success', () => {
     expect(typeof res.body.updatedAt).toBe('string');
   });
 
-  it('allows comment to be omitted', async () => {
+  it('allows comment to be omitted and returns it as null', async () => {
     const res = await request(app)
       .post(ENDPOINT)
       .set('X-App-Key', APP_KEY)
       .send(validBody({ comment: undefined }));
 
     expect(res.status).toBe(201);
-    expect(res.body.comment).toBeUndefined();
+    expect(res.body).toHaveProperty('comment', null);
   });
 
   it('persists a rating that can be queried by template id and version', async () => {
@@ -184,6 +184,7 @@ describe('POST /v1/template-ratings — validation', () => {
   const cases: Array<[string, Record<string, unknown>]> = [
     ['missing templateId', { templateId: undefined }],
     ['templateId with whitespace', { templateId: 'has space' }],
+    ['templateId with leading/trailing whitespace', { templateId: '  padded  ' }],
     ['templateId too long', { templateId: 'x'.repeat(101) }],
     ['missing version', { version: undefined }],
     ['version below 1', { version: 0 }],

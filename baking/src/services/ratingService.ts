@@ -29,7 +29,8 @@ export interface TemplateRatingRecord {
   templateId: string;
   version: number;
   rating: number;
-  comment?: string;
+  /** Always present in responses: the stored comment, or null when none. */
+  comment: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -107,7 +108,7 @@ export async function submitRating(input: TemplateRatingInput): Promise<Template
     templateId: attrs.templateId as string,
     version: attrs.version as number,
     rating: attrs.rating as number,
-    comment: attrs.comment as string | undefined,
+    comment: (attrs.comment as string | undefined) ?? null,
     createdAt: attrs.createdAt as string,
     updatedAt: attrs.updatedAt as string,
   };
@@ -141,7 +142,7 @@ export async function listRatings(
     templateId: item.templateId as string,
     version: item.version as number,
     rating: item.rating as number,
-    comment: item.comment as string | undefined,
+    comment: (item.comment as string | undefined) ?? null,
     createdAt: item.createdAt as string,
     updatedAt: item.updatedAt as string,
   }));

@@ -35,17 +35,19 @@ function parseId(value: unknown, field: string): string {
   if (typeof value !== 'string') {
     throw ApiError.badRequest(`${field} is required and must be a string`);
   }
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
+  if (value.length === 0) {
     throw ApiError.badRequest(`${field} must not be empty`);
   }
-  if (/\s/.test(trimmed)) {
+  // No whitespace anywhere (including leading/trailing) — the client contract
+  // treats templateId as an opaque, whitespace-free key, so we reject rather
+  // than silently trim. Keep this consistent with bakeId validation below.
+  if (/\s/.test(value)) {
     throw ApiError.badRequest(`${field} must not contain whitespace`);
   }
-  if (trimmed.length > TEMPLATE_ID_MAX_LENGTH) {
+  if (value.length > TEMPLATE_ID_MAX_LENGTH) {
     throw ApiError.badRequest(`${field} must be at most ${TEMPLATE_ID_MAX_LENGTH} characters`);
   }
-  return trimmed;
+  return value;
 }
 
 export function parseTemplateRating(
