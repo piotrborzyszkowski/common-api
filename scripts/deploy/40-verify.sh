@@ -52,6 +52,7 @@ fail=0
 check "/health"        "200" || fail=1
 check "/plants/health" "200" || fail=1
 check "/chores/health" "200" || fail=1
+check "/baking/health" "200" || fail=1
 
 if [[ "${fail}" -ne 0 ]]; then
   warn "One or more checks failed. Recent CloudWatch logs:"
