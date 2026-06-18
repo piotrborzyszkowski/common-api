@@ -4,7 +4,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-TF_DIR="${REPO_ROOT}/plants/infra/terraform"
+TF_DIR="${REPO_ROOT}/infra"
 
 # Defaults — override by exporting before running a script.
 : "${AWS_REGION:=us-east-1}"

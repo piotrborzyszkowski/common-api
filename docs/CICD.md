@@ -35,7 +35,7 @@ This creates `common-api-tfstate-<account-id>` (S3, versioned + encrypted) and
 already have a local `terraform.tfstate`, it'll prompt to copy it into S3 —
 answer **yes**. Idempotent; safe to re-run.
 
-> Backend wiring lives in `plants/infra/terraform/providers.tf` (a *partial*
+> Backend wiring lives in `infra/providers.tf` (a *partial*
 > `backend "s3"` block) and `scripts/deploy/lib.sh:tf_init`, which supplies the
 > bucket/key/region/lock-table at init time. Override names by exporting
 > `TF_STATE_BUCKET` / `TF_STATE_LOCK_TABLE` / `TF_STATE_KEY`.

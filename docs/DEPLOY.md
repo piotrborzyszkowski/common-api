@@ -95,8 +95,8 @@ Clone the repo and edit `terraform.tfvars`:
 ```bash
 git clone git@github.com:piotrborzyszkowski/common-api.git
 cd common-api
-cp plants/infra/terraform/terraform.tfvars.example plants/infra/terraform/terraform.tfvars
-$EDITOR plants/infra/terraform/terraform.tfvars
+cp infra/terraform.tfvars.example infra/terraform.tfvars
+$EDITOR infra/terraform.tfvars
 ```
 
 For the first deploy, leave `domain_name = ""` — you'll add the domain
@@ -114,7 +114,7 @@ hosted_zone_id    = ""                 # empty → Terraform creates the zone
 ### Remote state (optional but strongly recommended)
 On a solo dev project you can get away with local `.tfstate`. If you
 want shared/locked state, uncomment the `backend "s3"` block in
-`plants/infra/terraform/providers.tf` and pre-create the bucket +
+`infra/providers.tf` and pre-create the bucket +
 DynamoDB lock table:
 
 ```bash
@@ -189,8 +189,8 @@ aws logs tail /ecs/common-api-dev --follow --region us-east-1
 To eyeball ECS service health:
 ```bash
 aws ecs describe-services \
-  --cluster $(cd plants/infra/terraform && terraform output -raw ecs_cluster_name) \
-  --services $(cd plants/infra/terraform && terraform output -raw ecs_service_name) \
+  --cluster $(cd infra && terraform output -raw ecs_cluster_name) \
+  --services $(cd infra && terraform output -raw ecs_service_name) \
   --region us-east-1 \
   --query 'services[0].{Status:status,Running:runningCount,Desired:desiredCount,Events:events[0:3]}'
 ```
