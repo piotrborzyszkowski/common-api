@@ -104,6 +104,9 @@ resource "aws_iam_role_policy" "ecs_task_dynamodb" {
         # Organizer table
         var.organizer_taxonomy_table_arn,
         "${var.organizer_taxonomy_table_arn}/index/*",
+        # Baking table
+        var.baking_ratings_table_arn,
+        "${var.baking_ratings_table_arn}/index/*",
       ]
     }]
   })
@@ -179,6 +182,7 @@ resource "aws_ecs_task_definition" "app" {
         { containerName = "plants-api", condition = "START" },
         { containerName = "chores-api", condition = "START" },
         { containerName = "organizer-api", condition = "START" },
+        { containerName = "baking-api", condition = "START" },
       ]
 
       logConfiguration = local.log_config
@@ -243,6 +247,23 @@ resource "aws_ecs_task_definition" "app" {
         { name = "ORGANIZER_VISION_PROVIDER", value = "openai" },
         { name = "ORGANIZER_VISION_MODEL", value = var.organizer_vision_model },
         { name = "ORGANIZER_VISION_API_KEY_SECRET_ID", value = var.organizer_openai_secret_name },
+      ]
+
+      logConfiguration = local.log_config
+    },
+
+    # baking-api — listens on port 3004
+    {
+      name      = "baking-api"
+      image     = var.baking_container_image
+      essential = true
+
+      environment = [
+        { name = "NODE_ENV", value = var.environment },
+        { name = "PORT", value = "3004" },
+        { name = "AWS_REGION", value = var.aws_region },
+        { name = "DYNAMODB_RATINGS_TABLE", value = var.baking_ratings_table_name },
+        { name = "BAKING_APP_KEYS_SSM_PARAM", value = var.baking_app_keys_ssm_param },
       ]
 
       logConfiguration = local.log_config

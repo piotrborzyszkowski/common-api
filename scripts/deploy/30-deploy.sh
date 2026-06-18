@@ -29,6 +29,7 @@ tf_apply() {
     -var "plants_container_image=${PLANTS_IMAGE_URI}" \
     -var "chores_container_image=${CHORES_IMAGE_URI}" \
     -var "organizer_container_image=${ORGANIZER_IMAGE_URI}" \
+    -var "baking_container_image=${BAKING_IMAGE_URI}" \
     "$@"
 }
 
