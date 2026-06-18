@@ -159,3 +159,20 @@ variable "datadog_agent_host" {
   type    = string
   default = ""
 }
+
+# baking-api container
+variable "baking_container_image" {
+  type = string
+}
+
+variable "baking_ratings_table_name" {
+  type = string
+}
+
+variable "baking_ratings_table_arn" {
+  type = string
+}
+
+variable "baking_app_keys_ssm_param" {
+  type = string
+}

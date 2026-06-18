@@ -44,6 +44,13 @@ module "organizer_secrets" {
   secret_name = var.organizer_openai_secret_name
 }
 
+module "baking_dynamodb" {
+  source = "./modules/baking_dynamodb"
+
+  environment        = var.environment
+  ratings_table_name = var.baking_ratings_table_name
+}
+
 module "plants_cognito" {
   source = "./modules/cognito"
 
@@ -73,6 +80,7 @@ module "ecs" {
   plants_container_image    = var.plants_container_image
   chores_container_image    = var.chores_container_image
   organizer_container_image = var.organizer_container_image
+  baking_container_image    = var.baking_container_image
 
   domain_name = "${var.service_subdomain}.${var.domain_name}"
 
@@ -120,6 +128,11 @@ module "ecs" {
   organizer_flags_s3_key    = var.organizer_flags_s3_key
   organizer_metrics_enabled = var.organizer_metrics_enabled
   datadog_agent_host        = var.datadog_agent_host
+
+  # Baking DynamoDB + auth (SSM parameter holding valid mobile-app keys)
+  baking_ratings_table_name = module.baking_dynamodb.ratings_table_name
+  baking_ratings_table_arn  = module.baking_dynamodb.ratings_table_arn
+  baking_app_keys_ssm_param = var.baking_app_keys_ssm_param
 }
 
 module "dns_lambda" {

@@ -71,6 +71,12 @@ variable "organizer_container_image" {
   default     = "common-api/organizer:latest"
 }
 
+variable "baking_container_image" {
+  description = "Docker image URI for the baking-api container"
+  type        = string
+  default     = "common-api/baking:latest"
+}
+
 # Plants DynamoDB
 variable "dynamodb_main_table_name" {
   description = "Name for the plants main DynamoDB table"
@@ -167,4 +173,17 @@ variable "datadog_agent_host" {
   description = "Host/IP of the DogStatsD endpoint (e.g. a Datadog agent sidecar on localhost). Empty leaves metrics disabled."
   type        = string
   default     = ""
+}
+
+# Baking
+variable "baking_ratings_table_name" {
+  description = "Name for the baking template ratings DynamoDB table"
+  type        = string
+  default     = "baking_template_ratings"
+}
+
+variable "baking_app_keys_ssm_param" {
+  description = "SSM Parameter Store path holding the baking app keys (JSON array or CSV). Provision the value out-of-band as a SecureString; never commit keys."
+  type        = string
+  default     = "/common-api/dev/baking/app-keys"
 }
