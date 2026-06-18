@@ -19,7 +19,7 @@ import OpenAI from 'openai';
 import { loadConfig, VisionConfig } from '../config';
 import { logger } from '../config/logger';
 import { ApiError } from '../errors';
-import { RecognitionResult, RecognitionTelemetry } from '../models/recognition';
+import { AttemptTelemetry, RecognitionResult } from '../models/recognition';
 import { CandidateSet } from './taxonomyService';
 import { getOpenAiApiKey } from './openAiSecret';
 
@@ -31,15 +31,20 @@ export interface VisionInput {
 
 export interface VisionOutput {
   result: RecognitionResult;
-  telemetry: RecognitionTelemetry;
+  telemetry: AttemptTelemetry;
 }
 
 const SYSTEM_PROMPT = [
   'Identify the single main physical object in a photo for a home organizer app.',
   'Return ONLY JSON: {"recognized":bool, "suggestedName":str|null, "category":str|null, "tags":str[], "certainty":0..1}',
   'Rules:',
-  '- Reuse a provided existing category/tag when it reasonably fits; otherwise invent one.',
-  '- category: ONE broad value, lowercase.',
+  '- Prefer an accurate label over a familiar one. Reuse a provided existing',
+  '  category/tag ONLY when the item genuinely BELONGS to it, not merely relates',
+  '  to it. If none truly fits, invent a new one — do not stretch a category to',
+  '  cover a loosely-associated item.',
+  '  e.g. a cucumber is "produce"/"food", NOT "kitchenware" just because it is',
+  '  used in a kitchen; a blender IS "kitchenware".',
+  '- category: ONE broad value naming what the item fundamentally IS, lowercase.',
   '- tags: 0-5, lowercase, no duplicates, most distinctive first. Keep a tag ONLY',
   '  if it distinguishes this item from others in the SAME category. Drop traits',
   '  most items in the category share. Fewer strong tags beats padding.',
@@ -54,8 +59,8 @@ function buildUserPrompt(candidates: CandidateSet): string {
     : '(none yet)';
   const tags = candidates.tags.length ? candidates.tags.join(', ') : '(none yet)';
   return [
-    `Existing categories (reuse when fitting): ${cats}`,
-    `Existing tags (reuse when fitting): ${tags}`,
+    `Existing categories (reuse ONLY if the item truly belongs; else invent): ${cats}`,
+    `Existing tags (reuse ONLY if truly applicable; else invent): ${tags}`,
   ].join('\n');
 }
 
@@ -237,7 +242,47 @@ async function recognizeOpenAI(input: VisionInput, cfg: VisionConfig): Promise<V
 
 // ──────────────────────────── Mock provider ─────────────────────────────────
 
+/**
+ * Optional scripted outcomes for the mock provider, consumed one per call. Lets
+ * tests drive the retry path deterministically (e.g. ['fail','success'] = a
+ * failed first pass that recovers on retry). Empty queue → always 'success'.
+ */
+let mockOutcomeQueue: Array<'success' | 'fail'> = [];
+
+/** Test helper — script the next mock recognition outcomes (FIFO). */
+export function setMockOutcomes(outcomes: Array<'success' | 'fail'>): void {
+  mockOutcomeQueue = [...outcomes];
+}
+
 async function recognizeMock(input: VisionInput, cfg: VisionConfig): Promise<VisionOutput> {
+  const outcome = mockOutcomeQueue.shift() ?? 'success';
+
+  if (outcome === 'fail') {
+    // Below any sane min-certainty and recognized=false → a defined failure that
+    // the orchestrator treats as a retry trigger.
+    const result: RecognitionResult = {
+      recognized: false,
+      suggestedName: null,
+      category: null,
+      tags: [],
+      certainty: 0.1,
+    };
+    return {
+      result,
+      telemetry: {
+        provider: 'mock',
+        model: cfg.model,
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+        latencyMs: 1,
+        certainty: result.certainty,
+        fallback: false,
+      },
+    };
+  }
+
   // Deterministic: reuse the first existing candidate when present so tests can
   // assert taxonomy-reuse; otherwise emit a stable new value.
   const category = input.candidates.categories[0] || 'miscellaneous';

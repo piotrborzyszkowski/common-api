@@ -140,6 +140,26 @@ variable "organizer_openai_secret_name" {
   type = string
 }
 
+variable "organizer_flags_s3_bucket" {
+  type    = string
+  default = ""
+}
+
+variable "organizer_flags_s3_key" {
+  type    = string
+  default = ""
+}
+
+variable "organizer_metrics_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "datadog_agent_host" {
+  type    = string
+  default = ""
+}
+
 # baking-api container
 variable "baking_container_image" {
   type = string

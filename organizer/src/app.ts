@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import { loadConfig } from './config';
 import { requestLogging } from './middleware/logging';
+import { metricsMiddleware } from './middleware/metrics';
 import { errorHandler } from './errors';
 
 import healthRouter from './routes/health';
@@ -14,6 +15,7 @@ app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json({ limit: config.maxUploadBytes + 1024 * 1024 }));
 app.use(requestLogging);
+app.use(metricsMiddleware);
 
 // Unauthenticated
 app.use(healthRouter);

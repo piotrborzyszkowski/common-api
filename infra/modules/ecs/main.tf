@@ -147,6 +147,26 @@ resource "aws_iam_role_policy" "ecs_task_organizer_openai_secret" {
   })
 }
 
+# When a feature-flag bucket is configured, the organizer task role needs read
+# access to that single config object. This is operational rollout config (not a
+# secret); the policy is only created when a bucket is set. When no explicit key
+# is given the app derives organizer/api/<env>/feature-flags.json, so the policy
+# scopes to that prefix as a wildcard fallback.
+resource "aws_iam_role_policy" "ecs_task_organizer_flags_s3" {
+  count = var.organizer_flags_s3_bucket == "" ? 0 : 1
+  name  = "common-api-${var.environment}-organizer-flags-s3"
+  role  = aws_iam_role.ecs_task.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = ["s3:GetObject"]
+      Resource = var.organizer_flags_s3_key != "" ? "arn:aws:s3:::${var.organizer_flags_s3_bucket}/${var.organizer_flags_s3_key}" : "arn:aws:s3:::${var.organizer_flags_s3_bucket}/organizer/api/${var.environment}/*"
+    }]
+  })
+}
+
 locals {
   log_config = {
     logDriver = "awslogs"
@@ -247,6 +267,18 @@ resource "aws_ecs_task_definition" "app" {
         { name = "ORGANIZER_VISION_PROVIDER", value = "openai" },
         { name = "ORGANIZER_VISION_MODEL", value = var.organizer_vision_model },
         { name = "ORGANIZER_VISION_API_KEY_SECRET_ID", value = var.organizer_openai_secret_name },
+
+        # S3-backed feature flags. Empty bucket → app stays on safe code
+        # defaults; key defaults to organizer/api/<env>/feature-flags.json.
+        { name = "ORGANIZER_FLAGS_S3_BUCKET", value = var.organizer_flags_s3_bucket },
+        { name = "ORGANIZER_FLAGS_S3_KEY", value = var.organizer_flags_s3_key },
+
+        # Datadog (DogStatsD) metrics. Disabled unless explicitly enabled AND a
+        # DogStatsD host is reachable (e.g. a Datadog agent sidecar).
+        { name = "ORGANIZER_METRICS_ENABLED", value = tostring(var.organizer_metrics_enabled) },
+        { name = "DD_AGENT_HOST", value = var.datadog_agent_host },
+        { name = "DD_SERVICE", value = "organizer-api" },
+        { name = "DD_ENV", value = var.environment },
       ]
 
       logConfiguration = local.log_config

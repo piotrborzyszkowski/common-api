@@ -53,6 +53,38 @@ export interface TaxonomyLimits {
   recentTags: number;
 }
 
+/**
+ * S3-backed organizer API feature-flag source. Backend-only toggles owned by
+ * common-api, deliberately separate from the mobile app's S3 config object so
+ * API rollout cadence is independent. The loader (services/featureFlags) reads
+ * this object on startup and refreshes on a TTL — never per request. When
+ * s3Bucket is unset (local/dev/test) the loader stays on in-code safe defaults.
+ */
+export interface FeatureFlagConfig {
+  /** Bucket holding the flags object. Unset → loader uses code defaults only. */
+  s3Bucket?: string;
+  /** Object key, e.g. organizer/api/<env>/feature-flags.json. */
+  s3Key: string;
+  /** Background refresh interval (ms). <= 0 disables periodic refresh. */
+  refreshTtlMs: number;
+}
+
+/**
+ * Datadog (DogStatsD) metrics emission. Lightweight UDP — see services/metrics.
+ * Disabled by default; enable in deployed envs where a Datadog agent / DogStatsD
+ * endpoint is reachable (host:port). All emission is fire-and-forget and never
+ * affects request handling.
+ */
+export interface MetricsConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  /** Prefix prepended to every metric name (e.g. "organizer"). */
+  prefix: string;
+  /** Tags attached to every metric, e.g. ["env:prod","service:organizer-api"]. */
+  globalTags: string[];
+}
+
 export interface Config {
   port: number;
   nodeEnv: string;
@@ -62,8 +94,13 @@ export interface Config {
   dynamoTaxonomyTable: string;
   dynamoEndpoint?: string;
 
-  /** Max edge length (px) the image is downsized to before model submission. */
+  /** Max edge length (px) the first-pass image is downsized to. */
   maxImageEdge: number;
+  /**
+   * Max edge length (px) for the high-resolution retry attempt. Used only when
+   * the retry path runs (feature-flagged, on a defined recognition failure).
+   */
+  maxImageEdgeRetry: number;
   /** Max upload size accepted by the endpoint, in bytes. */
   maxUploadBytes: number;
 
@@ -75,6 +112,8 @@ export interface Config {
 
   vision: VisionConfig;
   taxonomy: TaxonomyLimits;
+  flags: FeatureFlagConfig;
+  metrics: MetricsConfig;
 
   auth: {
     /** SSM parameter path holding the JSON array / CSV of valid app keys. */
@@ -104,6 +143,19 @@ function float(name: string, fallback: number): number {
   return Number.isNaN(n) ? fallback : n;
 }
 
+function bool(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  return /^(1|true|yes|on)$/i.test(raw.trim());
+}
+
+function csv(name: string): string[] {
+  return (process.env[name] || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 let cached: Config | null = null;
 
 export function loadConfig(): Config {
@@ -125,6 +177,7 @@ export function loadConfig(): Config {
     dynamoEndpoint: process.env.DYNAMODB_ENDPOINT,
 
     maxImageEdge: int('ORGANIZER_MAX_IMAGE_EDGE', 384),
+    maxImageEdgeRetry: int('ORGANIZER_MAX_IMAGE_EDGE_RETRY', 1024),
     maxUploadBytes: int('ORGANIZER_MAX_UPLOAD_BYTES', 10 * 1024 * 1024),
 
     minCertainty: float('ORGANIZER_MIN_CERTAINTY', 0.6),
@@ -151,6 +204,32 @@ export function loadConfig(): Config {
       recentCategories: int('ORGANIZER_RECENT_CATEGORIES', 10),
       topTags: int('ORGANIZER_TOP_TAGS', 100),
       recentTags: int('ORGANIZER_RECENT_TAGS', 10),
+    },
+
+    flags: {
+      s3Bucket: process.env.ORGANIZER_FLAGS_S3_BUCKET || undefined,
+      s3Key:
+        process.env.ORGANIZER_FLAGS_S3_KEY ||
+        `organizer/api/${nodeEnv === 'production' ? 'prod' : 'dev'}/feature-flags.json`,
+      refreshTtlMs: int('ORGANIZER_FLAGS_REFRESH_TTL_MS', 60_000),
+    },
+
+    metrics: {
+      // Off unless explicitly enabled OR a Datadog agent host is provided.
+      enabled: bool(
+        'ORGANIZER_METRICS_ENABLED',
+        Boolean(process.env.DD_AGENT_HOST || process.env.ORGANIZER_METRICS_HOST),
+      ),
+      host:
+        process.env.ORGANIZER_METRICS_HOST || process.env.DD_AGENT_HOST || '127.0.0.1',
+      port: int('ORGANIZER_METRICS_PORT', int('DD_DOGSTATSD_PORT', 8125)),
+      prefix: process.env.ORGANIZER_METRICS_PREFIX || 'organizer',
+      // Always tag service + env; operators can add more via ORGANIZER_METRICS_TAGS.
+      globalTags: [
+        `service:${process.env.DD_SERVICE || 'organizer-api'}`,
+        `env:${process.env.DD_ENV || nodeEnv}`,
+        ...csv('ORGANIZER_METRICS_TAGS'),
+      ],
     },
 
     auth: {

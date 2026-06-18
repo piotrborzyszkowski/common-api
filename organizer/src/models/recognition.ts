@@ -24,7 +24,8 @@ export interface RecognitionResult {
   certainty: number;
 }
 
-export interface RecognitionTelemetry {
+/** Telemetry for a single model invocation, as produced by the vision gateway. */
+export interface AttemptTelemetry {
   provider: string;
   model: string;
   promptTokens: number | null;
@@ -35,6 +36,35 @@ export interface RecognitionTelemetry {
   certainty: number;
   /** True when we had to fall back due to a malformed/low-confidence response. */
   fallback: boolean;
+}
+
+/**
+ * Telemetry returned to clients. Carries the chosen (returned) attempt's fields
+ * plus a retry summary describing the attempt sequence as a whole. Lets callers
+ * and dashboards see whether the cheap first pass was enough, whether a retry
+ * ran, and how the two attempts compared on resolution/cost/latency.
+ */
+export interface RecognitionTelemetry extends AttemptTelemetry {
+  retry: RetryTelemetry;
+}
+
+export interface RetryTelemetry {
+  /** Effective value of OrganizerRecognitionHighResRetryEnabled for this request. */
+  flagEnabled: boolean;
+  /** True when the high-resolution second attempt actually ran. */
+  triggered: boolean;
+  /** Which attempt produced the returned result. */
+  resolutionPath: 'first-pass' | 'second-pass';
+  /** Max edge (px) used for each attempt; second is null when no retry ran. */
+  firstPassMaxEdge: number;
+  secondPassMaxEdge: number | null;
+  /** Per-attempt and end-to-end latency. */
+  firstAttemptLatencyMs: number;
+  retryAttemptLatencyMs: number | null;
+  endToEndLatencyMs: number;
+  /** Self-reported certainty of each attempt, for before/after comparison. */
+  firstAttemptCertainty: number;
+  retryAttemptCertainty: number | null;
 }
 
 export interface RecognizeResponse {

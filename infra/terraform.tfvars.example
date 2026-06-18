@@ -27,3 +27,15 @@ hosted_zone_id    = ""
 # Bump to 512/1024 if cold starts feel slow or you hit OOMs.
 task_cpu    = 256
 task_memory = 512
+
+# Organizer API feature flags (S3-backed, server-side). Leave the bucket empty
+# to run on safe in-code defaults (high-res retry OFF). When set, the task role
+# is granted s3:GetObject on the flag object and you seed/update it with
+# scripts/deploy/set-organizer-flags.sh.
+# organizer_flags_s3_bucket = "my-config-bucket"
+# organizer_flags_s3_key    = "organizer/api/dev/feature-flags.json"  # optional; derived from env when empty
+
+# Datadog metrics — enable only when a DogStatsD endpoint is reachable (e.g. a
+# Datadog agent sidecar). Off by default.
+# organizer_metrics_enabled = true
+# datadog_agent_host        = "localhost"

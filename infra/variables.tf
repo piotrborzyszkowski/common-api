@@ -151,6 +151,30 @@ variable "organizer_openai_secret_name" {
   default     = "common-api/dev/organizer/openai"
 }
 
+variable "organizer_flags_s3_bucket" {
+  description = "S3 bucket holding the organizer API feature-flag config object. Empty disables remote flags (the app runs on safe in-code defaults). Seed/update with scripts/deploy/set-organizer-flags.sh."
+  type        = string
+  default     = ""
+}
+
+variable "organizer_flags_s3_key" {
+  description = "S3 key for the organizer API feature-flag object. Empty lets the app derive organizer/api/<env>/feature-flags.json."
+  type        = string
+  default     = ""
+}
+
+variable "organizer_metrics_enabled" {
+  description = "Enable Datadog (DogStatsD) metrics emission from organizer-api. Requires a reachable DogStatsD endpoint (datadog_agent_host)."
+  type        = bool
+  default     = false
+}
+
+variable "datadog_agent_host" {
+  description = "Host/IP of the DogStatsD endpoint (e.g. a Datadog agent sidecar on localhost). Empty leaves metrics disabled."
+  type        = string
+  default     = ""
+}
+
 # Baking
 variable "baking_ratings_table_name" {
   description = "Name for the baking template ratings DynamoDB table"

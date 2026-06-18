@@ -122,6 +122,13 @@ module "ecs" {
   organizer_openai_secret_arn  = module.organizer_secrets.openai_secret_arn
   organizer_openai_secret_name = module.organizer_secrets.openai_secret_name
 
+  # Organizer API feature flags (S3-backed) + Datadog metrics. All optional —
+  # empty bucket / disabled metrics leave the app on safe defaults.
+  organizer_flags_s3_bucket = var.organizer_flags_s3_bucket
+  organizer_flags_s3_key    = var.organizer_flags_s3_key
+  organizer_metrics_enabled = var.organizer_metrics_enabled
+  datadog_agent_host        = var.datadog_agent_host
+
   # Baking DynamoDB + auth (SSM parameter holding valid mobile-app keys)
   baking_ratings_table_name = module.baking_dynamodb.ratings_table_name
   baking_ratings_table_arn  = module.baking_dynamodb.ratings_table_arn
