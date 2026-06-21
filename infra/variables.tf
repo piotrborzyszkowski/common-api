@@ -133,6 +133,12 @@ variable "organizer_taxonomy_table_name" {
   default     = "organizer_taxonomy"
 }
 
+variable "organizer_suggestions_table_name" {
+  description = "Name for the organizer accessory-suggestions cache DynamoDB table"
+  type        = string
+  default     = "organizer_accessory_suggestions"
+}
+
 variable "organizer_app_keys_ssm_param" {
   description = "SSM Parameter Store path holding the organizer app keys (JSON array or CSV). Provision the value out-of-band as a SecureString; never commit keys."
   type        = string

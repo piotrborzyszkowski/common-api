@@ -90,6 +90,28 @@ split is mirrored in the structured `recognition_complete` /
 `recognition_retry_triggered` logs and in the API response's `telemetry.retry`
 block.
 
+### Accessory suggestions (feature-flagged)
+
+Endpoint `POST /v1/organizer/accessory-suggestions`. Covers cache effectiveness
+and LLM economics; the `outcome` tag is the cache result.
+
+| Metric                            | Type         | Tags                       | Meaning                                                  |
+| --------------------------------- | ------------ | -------------------------- | ------------------------------------------------------- |
+| `accessory.requests.started`      | count        | `provider`                 | Suggestion requests that began generation logic         |
+| `accessory.requests.completed`    | count        | `provider,model,outcome`   | Suggestion requests finished                            |
+| `accessory.requests.blocked`      | count        | `reason`                   | Requests short-circuited (e.g. `reason:feature_disabled`) |
+| `accessory.cache`                 | count        | `provider,result`          | Cache result: `cache_hit` / `cache_miss` / `cache_refresh` |
+| `accessory.latency`               | distribution | `provider,model,outcome`   | End-to-end suggestion latency (ms)                      |
+| `accessory.suggestions.count`     | distribution | `provider,model,outcome`   | Number of `{label,url}` items returned (0–3)            |
+| `accessory.validation.dropped`    | count        | `provider,model,outcome`   | Suggestions rejected (empty/dup/over-long/over-cap)     |
+| `accessory.tokens.total`          | distribution | `provider,model,outcome`   | Total tokens for the generating call                    |
+| `accessory.cost_usd`              | distribution | `provider,model,outcome`   | Estimated USD cost for the generating call              |
+
+Cache effectiveness = `accessory.cache` split by `result`; a healthy ratio of
+`cache_hit` keeps token/cost series low. `outcome:cache_hit` rows carry no token
+cost (the LLM isn't called). The same data is mirrored in the structured
+`accessory_suggestions_complete` log line (with the safe `fingerprintHash`).
+
 ## Adding new metrics
 
 Keep it consistent: import the helpers from `services/metrics.ts`

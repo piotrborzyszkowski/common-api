@@ -7,3 +7,9 @@ variable "taxonomy_table_name" {
   type        = string
   default     = "organizer_taxonomy"
 }
+
+variable "suggestions_table_name" {
+  description = "Name for the organizer accessory-suggestions cache DynamoDB table"
+  type        = string
+  default     = "organizer_accessory_suggestions"
+}

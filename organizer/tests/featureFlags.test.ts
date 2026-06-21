@@ -22,6 +22,11 @@ describe('feature flag defaults', () => {
     expect(resolved.flags).toEqual(FLAG_DEFAULTS);
   });
 
+  it('defaults OrganizerAccessorySuggestionsEnabled to false', () => {
+    expect(getFlag('OrganizerAccessorySuggestionsEnabled')).toBe(false);
+    expect(FLAG_DEFAULTS.OrganizerAccessorySuggestionsEnabled).toBe(false);
+  });
+
   it('setFlagForTest overrides a flag without touching S3', () => {
     setFlagForTest('OrganizerRecognitionHighResRetryEnabled', true);
     expect(getFlag('OrganizerRecognitionHighResRetryEnabled')).toBe(true);
@@ -43,6 +48,21 @@ describe('parseFlagConfig (defensive)', () => {
       JSON.stringify({ flags: { SomeFutureFlag: true }, extra: 'ignored' }),
     );
     expect(version).toBeNull();
+    expect(flags.OrganizerRecognitionHighResRetryEnabled).toBe(false);
+    expect(flags.OrganizerAccessorySuggestionsEnabled).toBe(false);
+  });
+
+  it('reads multiple known flags from one config', () => {
+    const { flags } = parseFlagConfig(
+      JSON.stringify({
+        version: 2,
+        flags: {
+          OrganizerRecognitionHighResRetryEnabled: false,
+          OrganizerAccessorySuggestionsEnabled: true,
+        },
+      }),
+    );
+    expect(flags.OrganizerAccessorySuggestionsEnabled).toBe(true);
     expect(flags.OrganizerRecognitionHighResRetryEnabled).toBe(false);
   });
 

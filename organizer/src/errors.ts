@@ -41,6 +41,15 @@ export class ApiError extends Error {
   static upstream(message = 'Upstream model error', details?: unknown): ApiError {
     return new ApiError(502, 'upstream_error', message, details);
   }
+
+  /**
+   * Endpoint exists but is gated off by an API-side feature flag. A typed,
+   * stable response (vs hiding the route) so clients can detect availability
+   * explicitly rather than inferring it from a 404.
+   */
+  static featureDisabled(message = 'Feature is disabled'): ApiError {
+    return new ApiError(403, 'feature_disabled', message);
+  }
 }
 
 /** Wraps an async route handler so thrown/rejected errors reach errorHandler. */

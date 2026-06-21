@@ -101,9 +101,11 @@ resource "aws_iam_role_policy" "ecs_task_dynamodb" {
         "${var.chores_dynamodb_chores_table_arn}/index/*",
         var.chores_dynamodb_instances_table_arn,
         "${var.chores_dynamodb_instances_table_arn}/index/*",
-        # Organizer table
+        # Organizer tables
         var.organizer_taxonomy_table_arn,
         "${var.organizer_taxonomy_table_arn}/index/*",
+        var.organizer_suggestions_table_arn,
+        "${var.organizer_suggestions_table_arn}/index/*",
         # Baking table
         var.baking_ratings_table_arn,
         "${var.baking_ratings_table_arn}/index/*",
@@ -263,6 +265,7 @@ resource "aws_ecs_task_definition" "app" {
         { name = "PORT", value = "3003" },
         { name = "AWS_REGION", value = var.aws_region },
         { name = "DYNAMODB_TAXONOMY_TABLE", value = var.organizer_taxonomy_table_name },
+        { name = "DYNAMODB_SUGGESTIONS_TABLE", value = var.organizer_suggestions_table_name },
         { name = "ORGANIZER_APP_KEYS_SSM_PARAM", value = var.organizer_app_keys_ssm_param },
         { name = "ORGANIZER_VISION_PROVIDER", value = "openai" },
         { name = "ORGANIZER_VISION_MODEL", value = var.organizer_vision_model },

@@ -54,6 +54,42 @@ export interface TaxonomyLimits {
 }
 
 /**
+ * Accessory-suggestion endpoint config (POST /v1/organizer/accessory-suggestions).
+ *
+ * A small text LLM proposes up to `maxSuggestions` complementary items for an
+ * organizer item; results are cached in NoSQL keyed by a normalized fingerprint
+ * and reused for `cacheTtlDays`. URLs are built server-side against the US Amazon
+ * marketplace, with an affiliate tag appended only when `affiliateTag` is set.
+ *
+ * Provider/model are deliberately separate from the vision config so the cheap
+ * text model used here can be tuned independently of the recognition model. The
+ * OpenAI API key itself is shared (resolved via services/openAiSecret).
+ */
+export interface SuggestionConfig {
+  /** Provider key — 'openai' (OpenAI-compatible) or 'mock' (network-free tests). */
+  provider: 'openai' | 'mock';
+  /** Text model id (e.g. gpt-5.4-nano). */
+  model: string;
+  /** Optional override for OpenAI-compatible base URLs. */
+  baseUrl?: string;
+  /** Per-1M-token prices (USD) used to estimate cost in telemetry. */
+  inputCostPerMTok: number;
+  outputCostPerMTok: number;
+  /** Hard ceiling on output tokens. */
+  maxOutputTokens: number;
+  /** Reasoning effort for gpt-5.x-style models (ignored by models without it). */
+  reasoningEffort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+  /** Max number of complementary suggestions requested/returned (v1: 3). */
+  maxSuggestions: number;
+  /** Cache lifetime (days) for a generated suggestion set before regeneration. */
+  cacheTtlDays: number;
+  /** Base Amazon search URL (US marketplace in v1). */
+  amazonSearchBase: string;
+  /** Affiliate/associate tag; appended only when non-empty, else a plain search URL. */
+  affiliateTag: string;
+}
+
+/**
  * S3-backed organizer API feature-flag source. Backend-only toggles owned by
  * common-api, deliberately separate from the mobile app's S3 config object so
  * API rollout cadence is independent. The loader (services/featureFlags) reads
@@ -92,6 +128,8 @@ export interface Config {
   logLevel: string;
 
   dynamoTaxonomyTable: string;
+  /** Table caching generated accessory-suggestion sets (keyed by fingerprint, TTL'd). */
+  dynamoSuggestionsTable: string;
   dynamoEndpoint?: string;
 
   /** Max edge length (px) the first-pass image is downsized to. */
@@ -111,6 +149,7 @@ export interface Config {
   maxTags: number;
 
   vision: VisionConfig;
+  suggestions: SuggestionConfig;
   taxonomy: TaxonomyLimits;
   flags: FeatureFlagConfig;
   metrics: MetricsConfig;
@@ -174,6 +213,8 @@ export function loadConfig(): Config {
     logLevel: process.env.LOG_LEVEL || 'info',
 
     dynamoTaxonomyTable: process.env.DYNAMODB_TAXONOMY_TABLE || 'organizer_taxonomy',
+    dynamoSuggestionsTable:
+      process.env.DYNAMODB_SUGGESTIONS_TABLE || 'organizer_accessory_suggestions',
     dynamoEndpoint: process.env.DYNAMODB_ENDPOINT,
 
     maxImageEdge: int('ORGANIZER_MAX_IMAGE_EDGE', 384),
@@ -197,6 +238,26 @@ export function loadConfig(): Config {
       reasoningEffort:
         (process.env.ORGANIZER_VISION_REASONING_EFFORT as VisionConfig['reasoningEffort']) ||
         'low',
+    },
+
+    suggestions: {
+      provider:
+        (process.env.ORGANIZER_SUGGESTIONS_PROVIDER as SuggestionConfig['provider']) ||
+        defaultProvider,
+      model: process.env.ORGANIZER_SUGGESTIONS_MODEL || 'gpt-5.4-nano',
+      baseUrl: process.env.ORGANIZER_SUGGESTIONS_BASE_URL || process.env.ORGANIZER_VISION_BASE_URL,
+      inputCostPerMTok: float('ORGANIZER_SUGGESTIONS_INPUT_COST_PER_MTOK', 0.05),
+      outputCostPerMTok: float('ORGANIZER_SUGGESTIONS_OUTPUT_COST_PER_MTOK', 0.4),
+      maxOutputTokens: int('ORGANIZER_SUGGESTIONS_MAX_OUTPUT_TOKENS', 200),
+      reasoningEffort:
+        (process.env.ORGANIZER_SUGGESTIONS_REASONING_EFFORT as SuggestionConfig['reasoningEffort']) ||
+        'low',
+      maxSuggestions: int('ORGANIZER_SUGGESTIONS_MAX', 3),
+      cacheTtlDays: int('ORGANIZER_SUGGESTIONS_CACHE_TTL_DAYS', 30),
+      amazonSearchBase:
+        process.env.ORGANIZER_SUGGESTIONS_AMAZON_SEARCH_BASE || 'https://www.amazon.com/s',
+      // Empty by default → plain (non-affiliate) Amazon search URLs.
+      affiliateTag: process.env.ORGANIZER_SUGGESTIONS_AMAZON_AFFILIATE_TAG || '',
     },
 
     taxonomy: {
