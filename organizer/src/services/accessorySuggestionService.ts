@@ -115,19 +115,26 @@ export async function generateAccessorySuggestions(
   const llm = await suggest({ request: req, summary, max: cfg.maxSuggestions });
   const { accepted, dropped } = filterSuggestions(llm.suggestions, cfg.maxSuggestions);
 
-  // 3. Persist before returning (best-effort; never fails the response).
-  await putCachedSuggestions({
-    fingerprintHash: fpHash,
-    summary,
-    suggestions: accepted,
-    provider: llm.telemetry.provider,
-    model: llm.telemetry.model,
-    promptTokens: llm.telemetry.promptTokens,
-    completionTokens: llm.telemetry.completionTokens,
-    totalTokens: llm.telemetry.totalTokens,
-    estimatedCostUsd: llm.telemetry.estimatedCostUsd,
-    ttlDays: cfg.cacheTtlDays,
-  });
+  // 3. Persist before returning, but ONLY a non-empty set (best-effort; never
+  //    fails the response). A malformed model response (fallback) or a run that
+  //    yields zero usable items must NOT be cached — otherwise a transient
+  //    failure would poison the fingerprint for the full TTL and keep returning
+  //    an empty list. Empty results are cheap to recompute and self-heal.
+  const persisted = accepted.length > 0;
+  if (persisted) {
+    await putCachedSuggestions({
+      fingerprintHash: fpHash,
+      summary,
+      suggestions: accepted,
+      provider: llm.telemetry.provider,
+      model: llm.telemetry.model,
+      promptTokens: llm.telemetry.promptTokens,
+      completionTokens: llm.telemetry.completionTokens,
+      totalTokens: llm.telemetry.totalTokens,
+      estimatedCostUsd: llm.telemetry.estimatedCostUsd,
+      ttlDays: cfg.cacheTtlDays,
+    });
+  }
 
   const items = toItems(accepted);
   emitTelemetry({
@@ -142,6 +149,7 @@ export async function generateAccessorySuggestions(
     droppedCount: dropped,
     itemCount: items.length,
     fallback: llm.telemetry.fallback,
+    persisted,
     startedAt,
   });
 
@@ -160,6 +168,8 @@ interface TelemetryInput {
   droppedCount: number;
   itemCount: number;
   fallback?: boolean;
+  /** Whether the generated set was written to the cache (false for empty/failed). */
+  persisted?: boolean;
   startedAt: number;
 }
 
@@ -180,6 +190,7 @@ function emitTelemetry(t: TelemetryInput): void {
     droppedCount: t.droppedCount,
     itemCount: t.itemCount,
     fallback: t.fallback ?? false,
+    persisted: t.persisted ?? true,
     latencyMs,
   });
 

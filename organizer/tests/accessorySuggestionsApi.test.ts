@@ -158,6 +158,23 @@ describe('when enabled', () => {
     expect(ddbMock.__store.size).toBe(1);
   });
 
+  it('does not cache an empty/failed generation (no 30-day poison)', async () => {
+    // First call yields nothing usable → must not be cached; second call should
+    // therefore hit the LLM again rather than serving a cached empty set.
+    setMockSuggestions([[], [{ query: 'screws', kind: 'consumable', reason: '' }]]);
+
+    const first = await post({ itemName: 'mystery object' });
+    expect(first.status).toBe(200);
+    expect(first.body.items).toEqual([]);
+    expect(ddbMock.__store.size).toBe(0);
+
+    const second = await post({ itemName: 'mystery object' });
+    expect(second.body.items).toEqual([
+      { label: 'Need screws?', url: 'https://www.amazon.com/s?k=screws' },
+    ]);
+    expect(ddbMock.__store.size).toBe(1);
+  });
+
   it('regenerates when the cached entry has expired (TTL)', async () => {
     setMockSuggestions([
       [{ query: 'old', kind: 'accessory', reason: '' }],

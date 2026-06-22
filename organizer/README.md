@@ -58,120 +58,13 @@ rather than reshaping the route.
 
 ## API
 
-### `GET /health`
-Unauthenticated liveness check.
+Each endpoint has its own reference under [`docs/endpoints/`](docs/endpoints/):
 
-### `POST /v1/recognition/recognize`
-App-authenticated. Body:
-
-```json
-{ "image": "<base64 or data:image/...;base64,...>", "mimeType": "image/jpeg" }
-```
-
-Response:
-
-```json
-{
-  "result": {
-    "recognized": true,
-    "suggestedName": "Phillips screwdriver",
-    "category": "tools",
-    "tags": ["screwdriver", "hand tool", "phillips"],
-    "certainty": 0.82
-  },
-  "telemetry": {
-    "provider": "openai",
-    "model": "gpt-5.4-nano",
-    "promptTokens": 1234,
-    "completionTokens": 56,
-    "totalTokens": 1290,
-    "estimatedCostUsd": 0.00009,
-    "latencyMs": 740,
-    "certainty": 0.82,
-    "fallback": false,
-    "retry": {
-      "flagEnabled": true,
-      "triggered": false,
-      "resolutionPath": "first-pass",
-      "firstPassMaxEdge": 384,
-      "secondPassMaxEdge": null,
-      "firstAttemptLatencyMs": 740,
-      "retryAttemptLatencyMs": null,
-      "endToEndLatencyMs": 742,
-      "firstAttemptCertainty": 0.82,
-      "retryAttemptCertainty": null
-    }
-  }
-}
-```
-
-When the model is uncertain (`certainty < ORGANIZER_MIN_CERTAINTY`), returns
-`recognized: false` with null fields — taxonomy is **not** updated. Telemetry is
-always present so cost/latency are observable even for non-recognitions. The
-`telemetry.retry` block reports the attempt sequence (see **High-resolution
-retry** below); the top-level telemetry fields describe the *returned* attempt.
-
-### `POST /v1/organizer/accessory-suggestions`
-App-authenticated and **feature-flagged** (`OrganizerAccessorySuggestionsEnabled`,
-default **off**). Returns up to **3** obvious complementary shopping suggestions
-for an organizer item, as a plain array of `{ label, url }` for direct client
-rendering. Body:
-
-```json
-{
-  "itemName": "battery operated dewalt drill",
-  "brand": "DeWalt",
-  "category": "drill",
-  "tags": ["battery", "tool", "workshop"]
-}
-```
-
-| Field | Required | Notes |
-|-------|----------|-------|
-| `itemName` | yes | the item to suggest accessories for |
-| `brand` | no | sharpens both the suggestions and the cache key |
-| `category` | no | coarse type, e.g. `drill` |
-| `tags` | no | string array; order/casing don't affect caching |
-| `locale` | no | reserved (v1 is English-only) |
-| `marketplace` | no | reserved (v1 targets the US Amazon market) |
-
-Response:
-
-```json
-{
-  "items": [
-    { "label": "Need dewalt battery?", "url": "https://www.amazon.com/s?k=dewalt+battery" },
-    { "label": "Need screws?", "url": "https://www.amazon.com/s?k=screws" }
-  ]
-}
-```
-
-**Response rules.** `items` is always an array of length `0..3`; each item has a
-human-readable `label` (CTA text, v1 format `Need {query}?`) and a direct US
-Amazon search `url`. The public contract is intentionally minimal — the internal
-suggestion `query`/`source` and full cost/latency telemetry stay in logs/metrics,
-not the response body.
-
-**How it works.** The request is normalized into a fingerprint (normalized item
-name + brand + category + deduplicated, sorted tags). A live cached set for that
-fingerprint is reused as-is (no LLM call); otherwise a cheap text LLM proposes up
-to 3 complementary items, which are validated (trimmed, de-duplicated, capped),
-cached in NoSQL with a **30-day TTL**, and returned. Labels and URLs are derived
-deterministically at response time, so changing the affiliate tag or label format
-never requires a cache rebuild.
-
-**Amazon URLs.** Built server-side against the US marketplace
-(`https://www.amazon.com/s?k=<query>`). The affiliate `tag` param is appended
-**only** when `ORGANIZER_SUGGESTIONS_AMAZON_AFFILIATE_TAG` is non-empty; with no
-affiliate id the URL degrades to a plain search link.
-
-**Error handling.**
-- invalid payload (missing `itemName`, bad field types) → `400 bad_request`
-- flag disabled → `403 feature_disabled` (a stable typed response, **not** a
-  hidden 404 — clients can detect availability explicitly). No cache lookup or
-  LLM generation runs when disabled.
-- generation/storage failure → `5xx` (cache read/write failures degrade
-  gracefully and never fail the response; only an LLM/provider error surfaces)
+| Endpoint | Auth | Summary | Docs |
+|----------|------|---------|------|
+| `GET /health` | none | Liveness check | [health.md](docs/endpoints/health.md) |
+| `POST /v1/recognition/recognize` | app key | Image → structured recognition guess + telemetry | [recognition.md](docs/endpoints/recognition.md) |
+| `POST /v1/organizer/accessory-suggestions` | app key + flag | Up to 3 cached complementary `{label,url}` suggestions for an item | [accessory-suggestions.md](docs/endpoints/accessory-suggestions.md) |
 
 ## Configuration
 
