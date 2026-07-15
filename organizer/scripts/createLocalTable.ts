@@ -13,10 +13,41 @@
  */
 import {
   CreateTableCommand,
+  CreateTableCommandInput,
   DescribeTableCommand,
   DynamoDBClient,
+  UpdateTimeToLiveCommand,
 } from '@aws-sdk/client-dynamodb';
 import { loadConfig } from '../src/config';
+
+async function ensureTable(
+  client: DynamoDBClient,
+  endpoint: string,
+  input: CreateTableCommandInput,
+  ttlAttribute?: string,
+): Promise<void> {
+  const table = input.TableName as string;
+  try {
+    await client.send(new DescribeTableCommand({ TableName: table }));
+    console.log(`✓ Table "${table}" already exists at ${endpoint} — nothing to do.`);
+    return;
+  } catch (err) {
+    if ((err as { name?: string }).name !== 'ResourceNotFoundException') throw err;
+  }
+
+  await client.send(new CreateTableCommand(input));
+
+  if (ttlAttribute) {
+    await client.send(
+      new UpdateTimeToLiveCommand({
+        TableName: table,
+        TimeToLiveSpecification: { Enabled: true, AttributeName: ttlAttribute },
+      }),
+    );
+  }
+
+  console.log(`✓ Created table "${table}" at ${endpoint}`);
+}
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -30,57 +61,58 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const table = config.dynamoTaxonomyTable;
   const client = new DynamoDBClient({
     region: config.awsRegion,
     endpoint: config.dynamoEndpoint,
     credentials: { accessKeyId: 'local', secretAccessKey: 'local' },
   });
 
-  try {
-    await client.send(new DescribeTableCommand({ TableName: table }));
-    console.log(`✓ Table "${table}" already exists at ${config.dynamoEndpoint} — nothing to do.`);
-    return;
-  } catch (err) {
-    if ((err as { name?: string }).name !== 'ResourceNotFoundException') throw err;
-  }
+  // Taxonomy table (with byCount + byRecency GSIs).
+  await ensureTable(client, config.dynamoEndpoint, {
+    TableName: config.dynamoTaxonomyTable,
+    BillingMode: 'PAY_PER_REQUEST',
+    KeySchema: [
+      { AttributeName: 'PK', KeyType: 'HASH' },
+      { AttributeName: 'SK', KeyType: 'RANGE' },
+    ],
+    AttributeDefinitions: [
+      { AttributeName: 'PK', AttributeType: 'S' },
+      { AttributeName: 'SK', AttributeType: 'S' },
+      { AttributeName: 'count', AttributeType: 'N' },
+      { AttributeName: 'createdAt', AttributeType: 'S' },
+    ],
+    GlobalSecondaryIndexes: [
+      {
+        IndexName: 'byCount',
+        KeySchema: [
+          { AttributeName: 'PK', KeyType: 'HASH' },
+          { AttributeName: 'count', KeyType: 'RANGE' },
+        ],
+        Projection: { ProjectionType: 'ALL' },
+      },
+      {
+        IndexName: 'byRecency',
+        KeySchema: [
+          { AttributeName: 'PK', KeyType: 'HASH' },
+          { AttributeName: 'createdAt', KeyType: 'RANGE' },
+        ],
+        Projection: { ProjectionType: 'ALL' },
+      },
+    ],
+  });
 
-  await client.send(
-    new CreateTableCommand({
-      TableName: table,
+  // Accessory-suggestion cache table (single PK, TTL on expiresAt).
+  await ensureTable(
+    client,
+    config.dynamoEndpoint,
+    {
+      TableName: config.dynamoSuggestionsTable,
       BillingMode: 'PAY_PER_REQUEST',
-      KeySchema: [
-        { AttributeName: 'PK', KeyType: 'HASH' },
-        { AttributeName: 'SK', KeyType: 'RANGE' },
-      ],
-      AttributeDefinitions: [
-        { AttributeName: 'PK', AttributeType: 'S' },
-        { AttributeName: 'SK', AttributeType: 'S' },
-        { AttributeName: 'count', AttributeType: 'N' },
-        { AttributeName: 'createdAt', AttributeType: 'S' },
-      ],
-      GlobalSecondaryIndexes: [
-        {
-          IndexName: 'byCount',
-          KeySchema: [
-            { AttributeName: 'PK', KeyType: 'HASH' },
-            { AttributeName: 'count', KeyType: 'RANGE' },
-          ],
-          Projection: { ProjectionType: 'ALL' },
-        },
-        {
-          IndexName: 'byRecency',
-          KeySchema: [
-            { AttributeName: 'PK', KeyType: 'HASH' },
-            { AttributeName: 'createdAt', KeyType: 'RANGE' },
-          ],
-          Projection: { ProjectionType: 'ALL' },
-        },
-      ],
-    }),
+      KeySchema: [{ AttributeName: 'PK', KeyType: 'HASH' }],
+      AttributeDefinitions: [{ AttributeName: 'PK', AttributeType: 'S' }],
+    },
+    'expiresAt',
   );
-
-  console.log(`✓ Created table "${table}" (with byCount + byRecency GSIs) at ${config.dynamoEndpoint}`);
 }
 
 main().catch((err) => {

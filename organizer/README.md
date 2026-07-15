@@ -21,6 +21,7 @@ src/
   errors.ts         # ApiError + asyncHandler + errorHandler middleware
   models/
     recognition.ts  # request/response DTOs + request validator
+    accessorySuggestions.ts # accessory-suggestion DTOs, validator, fingerprint + URL/label helpers
   middleware/
     appAuth.ts      # app-level key auth (NOT per-user)
     rateLimit.ts    # per-key sliding-window limiter
@@ -32,11 +33,15 @@ src/
     imageService.ts     # sharp downscale (<=384 first pass, <=1024 retry), aspect preserved
     taxonomyService.ts  # category/tag persistence + candidate retrieval
     visionGateway.ts    # provider-agnostic model wrapper (openai | mock)
+    suggestionGateway.ts # provider-agnostic text-LLM wrapper for accessory suggestions
+    suggestionStore.ts   # NoSQL cache for generated suggestion sets (TTL'd)
     metrics.ts          # lightweight DogStatsD (UDP) emitter
     recognitionService.ts # orchestration: image -> candidates -> model -> retry -> persist
+    accessorySuggestionService.ts # orchestration: fingerprint -> cache -> LLM -> persist
   routes/
     health.ts
-    v1/recognition.ts   # POST /v1/recognition/recognize
+    v1/recognition.ts          # POST /v1/recognition/recognize
+    v1/accessorySuggestions.ts # POST /v1/organizer/accessory-suggestions
   app.ts            # express wiring
   server.ts         # entrypoint
 ```
@@ -53,58 +58,13 @@ rather than reshaping the route.
 
 ## API
 
-### `GET /health`
-Unauthenticated liveness check.
+Each endpoint has its own reference under [`docs/endpoints/`](docs/endpoints/):
 
-### `POST /v1/recognition/recognize`
-App-authenticated. Body:
-
-```json
-{ "image": "<base64 or data:image/...;base64,...>", "mimeType": "image/jpeg" }
-```
-
-Response:
-
-```json
-{
-  "result": {
-    "recognized": true,
-    "suggestedName": "Phillips screwdriver",
-    "category": "tools",
-    "tags": ["screwdriver", "hand tool", "phillips"],
-    "certainty": 0.82
-  },
-  "telemetry": {
-    "provider": "openai",
-    "model": "gpt-5.4-nano",
-    "promptTokens": 1234,
-    "completionTokens": 56,
-    "totalTokens": 1290,
-    "estimatedCostUsd": 0.00009,
-    "latencyMs": 740,
-    "certainty": 0.82,
-    "fallback": false,
-    "retry": {
-      "flagEnabled": true,
-      "triggered": false,
-      "resolutionPath": "first-pass",
-      "firstPassMaxEdge": 384,
-      "secondPassMaxEdge": null,
-      "firstAttemptLatencyMs": 740,
-      "retryAttemptLatencyMs": null,
-      "endToEndLatencyMs": 742,
-      "firstAttemptCertainty": 0.82,
-      "retryAttemptCertainty": null
-    }
-  }
-}
-```
-
-When the model is uncertain (`certainty < ORGANIZER_MIN_CERTAINTY`), returns
-`recognized: false` with null fields — taxonomy is **not** updated. Telemetry is
-always present so cost/latency are observable even for non-recognitions. The
-`telemetry.retry` block reports the attempt sequence (see **High-resolution
-retry** below); the top-level telemetry fields describe the *returned* attempt.
+| Endpoint | Auth | Summary | Docs |
+|----------|------|---------|------|
+| `GET /health` | none | Liveness check | [health.md](docs/endpoints/health.md) |
+| `POST /v1/recognition/recognize` | app key | Image → structured recognition guess + telemetry | [recognition.md](docs/endpoints/recognition.md) |
+| `POST /v1/organizer/accessory-suggestions` | app key + flag | Up to 3 cached complementary `{label,url}` suggestions for an item | [accessory-suggestions.md](docs/endpoints/accessory-suggestions.md) |
 
 ## Configuration
 
@@ -168,7 +128,13 @@ security control**.
 **Contract.** A small versioned JSON object in S3:
 
 ```json
-{ "version": 1, "flags": { "OrganizerRecognitionHighResRetryEnabled": false } }
+{
+  "version": 1,
+  "flags": {
+    "OrganizerRecognitionHighResRetryEnabled": false,
+    "OrganizerAccessorySuggestionsEnabled": false
+  }
+}
 ```
 
 | Setting | Meaning |
@@ -179,7 +145,7 @@ security control**.
 
 **Loader (`services/featureFlags.ts`).** One centralized module is the single
 source of truth — handlers read flags via `getFlag()` and never touch S3.
-- In-code defaults (`FLAG_DEFAULTS`) are authoritative; `OrganizerRecognitionHighResRetryEnabled` defaults to **`false`**.
+- In-code defaults (`FLAG_DEFAULTS`) are authoritative; both `OrganizerRecognitionHighResRetryEnabled` and `OrganizerAccessorySuggestionsEnabled` default to **`false`**.
 - Startup does one best-effort load, then refreshes on a TTL. Reads are served
   from an in-memory snapshot, so **no request path performs an S3 fetch**.
 - Parsing is **defensive**: unknown fields ignored, only known boolean flags
@@ -195,6 +161,9 @@ source of truth — handlers read flags via `getFlag()` and never touch S3.
 S3_BUCKET=my-bucket ENVIRONMENT=dev ./scripts/deploy/set-organizer-flags.sh
 # Enable the high-res retry in prod:
 S3_BUCKET=my-bucket ENVIRONMENT=prod HIGH_RES_RETRY=true \
+  ./scripts/deploy/set-organizer-flags.sh
+# Enable accessory suggestions in dev:
+S3_BUCKET=my-bucket ACCESSORY_SUGGESTIONS=true \
   ./scripts/deploy/set-organizer-flags.sh
 ```
 The ECS task role needs `s3:GetObject` on the flags key when a bucket is set
@@ -260,8 +229,30 @@ then steers the model toward reusing. New unique values insert cleanly via the
 > confirmed picks, change `recordRecognition` to be called from a confirmation
 > endpoint instead of inside the pipeline — a follow-up, not a blocker.
 
+### Accessory-suggestion cache storage
+
+Separate DynamoDB table `organizer_accessory_suggestions` caches generated
+suggestion sets so repeated requests don't re-spend LLM cost:
+
+| Attribute | Notes |
+|-----------|-------|
+| `PK` | `FP#<fingerprintHash>` — sha256 of the normalized fingerprint |
+| `summary` | normalized inputs (item name, brand, category, sorted tags) |
+| `suggestions` | accepted suggestion queries (`query`/`kind`/`reason`) |
+| `source`, `provider`, `model` | generation provenance |
+| `promptTokens`/`completionTokens`/`totalTokens`/`estimatedCostUsd` | LLM economics |
+| `createdAt`, `lastUsedAt` | first-generated / last-served timestamps |
+| `expiresAt` | epoch seconds; **DynamoDB TTL** (30 days) |
+
+Labels and URLs are **not** stored — they're derived deterministically from the
+queries at response time, so the affiliate tag / label format can change without
+a cache rebuild. The read path treats a past `expiresAt` as a miss (regenerate +
+overwrite), so an entry the TTL sweeper hasn't reaped yet is still refreshed on
+demand. Cache reads/writes are best-effort: a DynamoDB failure degrades to a miss
+(regenerate) and never fails the response.
+
 ### Migration / cleanup notes
-The table is self-contained and TTL-free (taxonomy is long-lived). To prune
+The taxonomy table is self-contained and TTL-free (taxonomy is long-lived). To prune
 near-duplicate explosions, scan a `KIND#` partition, re-`normalizeValue` each
 `displayValue`, and merge counts into the canonical key. Normalization rules
 live in one place (`normalizeValue`) so they can be evolved deliberately.

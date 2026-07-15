@@ -18,3 +18,4 @@ export const dynamoDb = DynamoDBDocumentClient.from(baseClient, {
 });
 
 export const TAXONOMY_TABLE = config.dynamoTaxonomyTable;
+export const SUGGESTIONS_TABLE = config.dynamoSuggestionsTable;

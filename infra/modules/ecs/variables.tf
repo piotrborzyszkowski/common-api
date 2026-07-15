@@ -124,6 +124,14 @@ variable "organizer_taxonomy_table_arn" {
   type = string
 }
 
+variable "organizer_suggestions_table_name" {
+  type = string
+}
+
+variable "organizer_suggestions_table_arn" {
+  type = string
+}
+
 variable "organizer_app_keys_ssm_param" {
   type = string
 }

@@ -33,8 +33,9 @@ module "chores_dynamodb" {
 module "organizer_dynamodb" {
   source = "./modules/organizer_dynamodb"
 
-  environment         = var.environment
-  taxonomy_table_name = var.organizer_taxonomy_table_name
+  environment            = var.environment
+  taxonomy_table_name    = var.organizer_taxonomy_table_name
+  suggestions_table_name = var.organizer_suggestions_table_name
 }
 
 module "organizer_secrets" {
@@ -109,8 +110,10 @@ module "ecs" {
   chores_cognito_client_id    = module.chores_cognito.app_client_id
 
   # Organizer DynamoDB
-  organizer_taxonomy_table_name = module.organizer_dynamodb.taxonomy_table_name
-  organizer_taxonomy_table_arn  = module.organizer_dynamodb.taxonomy_table_arn
+  organizer_taxonomy_table_name    = module.organizer_dynamodb.taxonomy_table_name
+  organizer_taxonomy_table_arn     = module.organizer_dynamodb.taxonomy_table_arn
+  organizer_suggestions_table_name = module.organizer_dynamodb.suggestions_table_name
+  organizer_suggestions_table_arn  = module.organizer_dynamodb.suggestions_table_arn
 
   # Organizer auth (SSM parameter holding valid mobile-app keys — kept separate
   # from the OpenAI provider secret below)

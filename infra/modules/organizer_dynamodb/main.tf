@@ -58,3 +58,39 @@ resource "aws_dynamodb_table" "taxonomy" {
     Name = "${var.taxonomy_table_name}-${var.environment}"
   }
 }
+
+# Cache for generated accessory-suggestion sets (organizer accessory-suggestions
+# endpoint). Keyed by a normalized item fingerprint; entries expire via TTL so
+# stale suggestions are regenerated on demand.
+#
+#   PK = "FP#<fingerprintHash>"
+#
+# `expiresAt` (epoch seconds) drives DynamoDB TTL; the app also treats a past
+# expiry as a miss, so an un-reaped entry is still refreshed on demand.
+resource "aws_dynamodb_table" "accessory_suggestions" {
+  name         = var.suggestions_table_name
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "PK"
+
+  attribute {
+    name = "PK"
+    type = "S"
+  }
+
+  ttl {
+    attribute_name = "expiresAt"
+    enabled        = true
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+
+  server_side_encryption {
+    enabled = true
+  }
+
+  tags = {
+    Name = "${var.suggestions_table_name}-${var.environment}"
+  }
+}

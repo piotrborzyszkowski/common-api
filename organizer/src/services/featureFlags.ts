@@ -23,11 +23,14 @@ import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { loadConfig } from '../config';
 import { logger } from '../config/logger';
 
-export type OrganizerFlagName = 'OrganizerRecognitionHighResRetryEnabled';
+export type OrganizerFlagName =
+  | 'OrganizerRecognitionHighResRetryEnabled'
+  | 'OrganizerAccessorySuggestionsEnabled';
 
 /** Authoritative in-code safe defaults. Used whenever S3 can't be resolved. */
 export const FLAG_DEFAULTS: Record<OrganizerFlagName, boolean> = {
   OrganizerRecognitionHighResRetryEnabled: false,
+  OrganizerAccessorySuggestionsEnabled: false,
 };
 
 export interface ResolvedFlags {

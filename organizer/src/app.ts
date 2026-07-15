@@ -7,6 +7,7 @@ import { errorHandler } from './errors';
 
 import healthRouter from './routes/health';
 import recognitionRouter from './routes/v1/recognition';
+import accessorySuggestionsRouter from './routes/v1/accessorySuggestions';
 
 const app = express();
 const config = loadConfig();
@@ -22,6 +23,9 @@ app.use(healthRouter);
 
 // Authenticated organizer recognition endpoints (app-level auth inside router)
 app.use('/v1/recognition', recognitionRouter);
+
+// Authenticated organizer accessory-suggestion endpoints (feature-flagged inside router)
+app.use('/v1/organizer', accessorySuggestionsRouter);
 
 // Centralized error handling (must be last)
 app.use(errorHandler);
