@@ -157,6 +157,18 @@ variable "organizer_openai_secret_name" {
   default     = "common-api/dev/organizer/openai"
 }
 
+variable "plants_ai_model" {
+  description = "Model id for the plants AI endpoints (OpenAI-compatible; needs vision + structured outputs)"
+  type        = string
+  default     = "gpt-5.4-mini"
+}
+
+variable "plants_openai_secret_name" {
+  description = "Secrets Manager secret name holding the plants AI OpenAI provider key. Provision/populate the value out-of-band (scripts/deploy/set-plants-ai-secret.sh); never commit it."
+  type        = string
+  default     = "common-api/dev/plants/openai"
+}
+
 variable "organizer_flags_s3_bucket" {
   description = "S3 bucket holding the organizer API feature-flag config object. Empty disables remote flags (the app runs on safe in-code defaults). Seed/update with scripts/deploy/set-organizer-flags.sh."
   type        = string

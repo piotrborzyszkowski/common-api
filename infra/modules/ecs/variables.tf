@@ -140,6 +140,18 @@ variable "organizer_vision_model" {
   type = string
 }
 
+variable "plants_ai_model" {
+  type = string
+}
+
+variable "plants_openai_secret_arn" {
+  type = string
+}
+
+variable "plants_openai_secret_name" {
+  type = string
+}
+
 variable "organizer_openai_secret_arn" {
   type = string
 }

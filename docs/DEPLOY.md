@@ -79,6 +79,15 @@ Two kinds, in two stores, deliberately separate:
   The organizer task fetches it at runtime via its task role
   (`secretsmanager:GetSecretValue`). Not needed if you only run the recognition
   endpoint with the `mock` provider.
+- **Plants AI OpenAI provider key** — AWS **Secrets Manager**, secret name
+  `common-api/<env>/plants/openai`. Same pattern as the organizer key,
+  deliberately a separate secret so the two services rotate independently:
+  ```bash
+  OPENAI_API_KEY=sk-... ENVIRONMENT=dev ./scripts/deploy/set-plants-ai-secret.sh
+  ```
+  Powers `/plants/v2/ai/*` (identify / suggest / care-plan). Not needed when
+  running with `PLANTS_AI_PROVIDER=mock`. Full rollout guide:
+  [`PLANTS_AI_DEPLOY.md`](./PLANTS_AI_DEPLOY.md).
 - **Organizer mobile-app keys** — SSM Parameter Store
   `/common-api/<env>/organizer/app-keys` (`SecureString`, JSON array or CSV).
   These gate client access to the endpoint and are distinct from the provider

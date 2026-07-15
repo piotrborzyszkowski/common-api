@@ -45,6 +45,16 @@ module "organizer_secrets" {
   secret_name = var.organizer_openai_secret_name
 }
 
+# Same module, separate secret: the plants AI endpoints (/v2/ai/*) resolve
+# their own OpenAI key so the two services can rotate/limit keys independently.
+module "plants_secrets" {
+  source = "./modules/organizer_secrets"
+
+  environment = var.environment
+  secret_name = var.plants_openai_secret_name
+  service     = "plants"
+}
+
 module "baking_dynamodb" {
   source = "./modules/baking_dynamodb"
 
@@ -94,6 +104,12 @@ module "ecs" {
   # Plants Cognito
   plants_cognito_user_pool_id = module.plants_cognito.user_pool_id
   plants_cognito_client_id    = module.plants_cognito.app_client_id
+
+  # Plants AI (OpenAI provider key in Secrets Manager, fetched at runtime by
+  # the task IAM role; model id is non-secret plain env)
+  plants_ai_model           = var.plants_ai_model
+  plants_openai_secret_arn  = module.plants_secrets.openai_secret_arn
+  plants_openai_secret_name = module.plants_secrets.openai_secret_name
 
   # Chores DynamoDB
   chores_dynamodb_families_table_name  = module.chores_dynamodb.families_table_name

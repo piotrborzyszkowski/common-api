@@ -8,7 +8,10 @@ import { AiPendingResult } from './dynamoService';
  *   image + optional voice/text → pre-filter → recognition → reasoning
  *
  * For now it returns a mock result so the endpoint flow is complete.
- * Replace this implementation once the AI backend is wired up.
+ *
+ * LEGACY: this backs the older /v2/plants/:plantId/analyze flow only. The
+ * real AI endpoints (identify / suggest / care-plan) live in aiService.ts
+ * behind /v2/ai/* — new client work should target those.
  */
 export async function runAiAnalysisPipeline(
   _plantId: string,

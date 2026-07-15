@@ -99,14 +99,14 @@ afterAll(async () => {
 
 describe('v2 Auth', () => {
   it('rejects requests without Authorization header', async () => {
-    const res = await request(app).get('/api/v2/areas');
+    const res = await request(app).get('/v2/areas');
     expect(res.status).toBe(401);
     expect(res.body.error).toContain('Authorization');
   });
 
   it('rejects requests with invalid token', async () => {
     const res = await request(app)
-      .get('/api/v2/areas')
+      .get('/v2/areas')
       .set('Authorization', 'Bearer invalid-token');
     expect(res.status).toBe(401);
     expect(res.body.error).toContain('Invalid or expired');
@@ -116,9 +116,9 @@ describe('v2 Auth', () => {
 describe('v2 Areas API', () => {
   let areaId: string;
 
-  it('POST /api/v2/areas creates an area', async () => {
+  it('POST /v2/areas creates an area', async () => {
     const res = await request(app)
-      .post('/api/v2/areas')
+      .post('/v2/areas')
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({
         name: 'Backyard Garden',
@@ -136,17 +136,17 @@ describe('v2 Areas API', () => {
     areaId = res.body.areaId;
   });
 
-  it('POST /api/v2/areas requires name', async () => {
+  it('POST /v2/areas requires name', async () => {
     const res = await request(app)
-      .post('/api/v2/areas')
+      .post('/v2/areas')
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({ description: 'No name' });
     expect(res.status).toBe(400);
   });
 
-  it('GET /api/v2/areas lists areas for user', async () => {
+  it('GET /v2/areas lists areas for user', async () => {
     const res = await request(app)
-      .get('/api/v2/areas')
+      .get('/v2/areas')
       .set('Authorization', `Bearer ${USER_1_TOKEN}`);
 
     expect(res.status).toBe(200);
@@ -155,27 +155,27 @@ describe('v2 Areas API', () => {
     expect(res.body[0].userId).toBe('user-001');
   });
 
-  it('GET /api/v2/areas scopes by user', async () => {
+  it('GET /v2/areas scopes by user', async () => {
     const res = await request(app)
-      .get('/api/v2/areas')
+      .get('/v2/areas')
       .set('Authorization', `Bearer ${USER_2_TOKEN}`);
 
     expect(res.status).toBe(200);
     expect(res.body.length).toBe(0);
   });
 
-  it('GET /api/v2/areas/:areaId returns area detail', async () => {
+  it('GET /v2/areas/:areaId returns area detail', async () => {
     const res = await request(app)
-      .get(`/api/v2/areas/${areaId}`)
+      .get(`/v2/areas/${areaId}`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`);
 
     expect(res.status).toBe(200);
     expect(res.body.areaId).toBe(areaId);
   });
 
-  it('PATCH /api/v2/areas/:areaId updates area', async () => {
+  it('PATCH /v2/areas/:areaId updates area', async () => {
     const res = await request(app)
-      .patch(`/api/v2/areas/${areaId}`)
+      .patch(`/v2/areas/${areaId}`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({ name: 'Updated Garden' });
 
@@ -183,14 +183,14 @@ describe('v2 Areas API', () => {
     expect(res.body.name).toBe('Updated Garden');
   });
 
-  it('POST /api/v2/areas/:areaId/archive archives area', async () => {
+  it('POST /v2/areas/:areaId/archive archives area', async () => {
     const createRes = await request(app)
-      .post('/api/v2/areas')
+      .post('/v2/areas')
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({ name: 'To Archive' });
 
     const res = await request(app)
-      .post(`/api/v2/areas/${createRes.body.areaId}/archive`)
+      .post(`/v2/areas/${createRes.body.areaId}/archive`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`);
 
     expect(res.status).toBe(200);
@@ -198,7 +198,7 @@ describe('v2 Areas API', () => {
 
     // Archived area should not appear in list
     const listRes = await request(app)
-      .get('/api/v2/areas')
+      .get('/v2/areas')
       .set('Authorization', `Bearer ${USER_1_TOKEN}`);
     const ids = listRes.body.map((a: any) => a.areaId);
     expect(ids).not.toContain(createRes.body.areaId);
@@ -213,19 +213,19 @@ describe('v2 Plants API', () => {
   beforeAll(async () => {
     // Create an area
     const areaRes = await request(app)
-      .post('/api/v2/areas')
+      .post('/v2/areas')
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({ name: 'Plant Test Area' });
     areaId = areaRes.body.areaId;
 
     // Get a species from catalog
-    const speciesRes = await request(app).get('/api/v2/species?limit=1');
+    const speciesRes = await request(app).get('/v2/species?limit=1');
     speciesId = speciesRes.body.items[0].speciesId;
   });
 
-  it('POST /api/v2/plants creates a plant', async () => {
+  it('POST /v2/plants creates a plant', async () => {
     const res = await request(app)
-      .post('/api/v2/plants')
+      .post('/v2/plants')
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({
         nickname: 'My Tomato',
@@ -240,17 +240,17 @@ describe('v2 Plants API', () => {
     plantId = res.body.plantId;
   });
 
-  it('POST /api/v2/plants requires nickname', async () => {
+  it('POST /v2/plants requires nickname', async () => {
     const res = await request(app)
-      .post('/api/v2/plants')
+      .post('/v2/plants')
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({ areaId });
     expect(res.status).toBe(400);
   });
 
-  it('GET /api/v2/plants lists plants', async () => {
+  it('GET /v2/plants lists plants', async () => {
     const res = await request(app)
-      .get('/api/v2/plants')
+      .get('/v2/plants')
       .set('Authorization', `Bearer ${USER_1_TOKEN}`);
 
     expect(res.status).toBe(200);
@@ -258,18 +258,18 @@ describe('v2 Plants API', () => {
     expect(res.body.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('GET /api/v2/plants scopes by user', async () => {
+  it('GET /v2/plants scopes by user', async () => {
     const res = await request(app)
-      .get('/api/v2/plants')
+      .get('/v2/plants')
       .set('Authorization', `Bearer ${USER_2_TOKEN}`);
 
     expect(res.status).toBe(200);
     expect(res.body.length).toBe(0);
   });
 
-  it('GET /api/v2/plants/:plantId returns plant with species', async () => {
+  it('GET /v2/plants/:plantId returns plant with species', async () => {
     const res = await request(app)
-      .get(`/api/v2/plants/${plantId}`)
+      .get(`/v2/plants/${plantId}`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`);
 
     expect(res.status).toBe(200);
@@ -278,9 +278,9 @@ describe('v2 Plants API', () => {
     expect(res.body.species).toBeDefined();
   });
 
-  it('PATCH /api/v2/plants/:plantId updates plant', async () => {
+  it('PATCH /v2/plants/:plantId updates plant', async () => {
     const res = await request(app)
-      .patch(`/api/v2/plants/${plantId}`)
+      .patch(`/v2/plants/${plantId}`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({ nickname: 'Big Tomato' });
 
@@ -288,9 +288,9 @@ describe('v2 Plants API', () => {
     expect(res.body.nickname).toBe('Big Tomato');
   });
 
-  it('POST /api/v2/plants/:plantId/mark-planted transitions to planted', async () => {
+  it('POST /v2/plants/:plantId/mark-planted transitions to planted', async () => {
     const res = await request(app)
-      .post(`/api/v2/plants/${plantId}/mark-planted`)
+      .post(`/v2/plants/${plantId}/mark-planted`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`);
 
     expect(res.status).toBe(200);
@@ -298,9 +298,9 @@ describe('v2 Plants API', () => {
     expect(res.body.plantedAt).toBeDefined();
   });
 
-  it('POST /api/v2/plants/:plantId/mark-planted is idempotent', async () => {
+  it('POST /v2/plants/:plantId/mark-planted is idempotent', async () => {
     const res = await request(app)
-      .post(`/api/v2/plants/${plantId}/mark-planted`)
+      .post(`/v2/plants/${plantId}/mark-planted`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`);
 
     expect(res.status).toBe(200);
@@ -309,33 +309,33 @@ describe('v2 Plants API', () => {
 });
 
 describe('v2 Species API', () => {
-  it('GET /api/v2/species returns species list (no auth required)', async () => {
-    const res = await request(app).get('/api/v2/species');
+  it('GET /v2/species returns species list (no auth required)', async () => {
+    const res = await request(app).get('/v2/species');
 
     expect(res.status).toBe(200);
     expect(res.body.items).toBeDefined();
     expect(res.body.items.length).toBeGreaterThan(0);
   });
 
-  it('GET /api/v2/species?search=tomato filters by text', async () => {
-    const res = await request(app).get('/api/v2/species?search=tomato');
+  it('GET /v2/species?search=tomato filters by text', async () => {
+    const res = await request(app).get('/v2/species?search=tomato');
 
     expect(res.status).toBe(200);
     expect(res.body.items.length).toBeGreaterThanOrEqual(1);
     expect(res.body.items[0].commonName.toLowerCase()).toContain('tomato');
   });
 
-  it('GET /api/v2/species/:speciesId returns species detail', async () => {
-    const listRes = await request(app).get('/api/v2/species?limit=1');
+  it('GET /v2/species/:speciesId returns species detail', async () => {
+    const listRes = await request(app).get('/v2/species?limit=1');
     const id = listRes.body.items[0].speciesId;
 
-    const res = await request(app).get(`/api/v2/species/${id}`);
+    const res = await request(app).get(`/v2/species/${id}`);
     expect(res.status).toBe(200);
     expect(res.body.speciesId).toBe(id);
   });
 
-  it('GET /api/v2/species/:id returns 404 for missing', async () => {
-    const res = await request(app).get(`/api/v2/species/${uuidv4()}`);
+  it('GET /v2/species/:id returns 404 for missing', async () => {
+    const res = await request(app).get(`/v2/species/${uuidv4()}`);
     expect(res.status).toBe(404);
   });
 });
@@ -345,15 +345,15 @@ describe('v2 AI Analysis Workflow', () => {
 
   beforeAll(async () => {
     const plantRes = await request(app)
-      .post('/api/v2/plants')
+      .post('/v2/plants')
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({ nickname: 'AI Test Plant' });
     plantId = plantRes.body.plantId;
   });
 
-  it('POST /api/v2/plants/:plantId/analyze runs AI pipeline', async () => {
+  it('POST /v2/plants/:plantId/analyze runs AI pipeline', async () => {
     const res = await request(app)
-      .post(`/api/v2/plants/${plantId}/analyze`)
+      .post(`/v2/plants/${plantId}/analyze`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({});
 
@@ -369,40 +369,40 @@ describe('v2 AI Analysis Workflow', () => {
     expect(res.body.pending.expiresAt).toBeDefined();
   });
 
-  it('POST /api/v2/plants/:plantId/analyze returns 404 for non-existent plant', async () => {
+  it('POST /v2/plants/:plantId/analyze returns 404 for non-existent plant', async () => {
     const res = await request(app)
-      .post(`/api/v2/plants/${uuidv4()}/analyze`)
+      .post(`/v2/plants/${uuidv4()}/analyze`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({});
     expect(res.status).toBe(404);
   });
 
-  it('POST /api/v2/plants/:plantId/analyze is scoped by user', async () => {
+  it('POST /v2/plants/:plantId/analyze is scoped by user', async () => {
     const res = await request(app)
-      .post(`/api/v2/plants/${plantId}/analyze`)
+      .post(`/v2/plants/${plantId}/analyze`)
       .set('Authorization', `Bearer ${USER_2_TOKEN}`)
       .send({});
     expect(res.status).toBe(404);
   });
 
-  it('POST /api/v2/plants/:plantId/analysis/decision requires valid decision', async () => {
+  it('POST /v2/plants/:plantId/analysis/decision requires valid decision', async () => {
     const res = await request(app)
-      .post(`/api/v2/plants/${plantId}/analysis/decision`)
+      .post(`/v2/plants/${plantId}/analysis/decision`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({ decision: 'maybe' });
     expect(res.status).toBe(400);
   });
 
-  it('POST /api/v2/plants/:plantId/analysis/decision accepts and applies AI result', async () => {
+  it('POST /v2/plants/:plantId/analysis/decision accepts and applies AI result', async () => {
     // First run analysis to create a pending result
     await request(app)
-      .post(`/api/v2/plants/${plantId}/analyze`)
+      .post(`/v2/plants/${plantId}/analyze`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({});
 
     // Accept the result
     const res = await request(app)
-      .post(`/api/v2/plants/${plantId}/analysis/decision`)
+      .post(`/v2/plants/${plantId}/analysis/decision`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({ decision: 'accept' });
 
@@ -412,16 +412,16 @@ describe('v2 AI Analysis Workflow', () => {
     expect(res.body.state.ai.recognitionStatus).toBe('recognized');
   });
 
-  it('POST /api/v2/plants/:plantId/analysis/decision rejects and clears pending', async () => {
+  it('POST /v2/plants/:plantId/analysis/decision rejects and clears pending', async () => {
     // Run analysis first
     await request(app)
-      .post(`/api/v2/plants/${plantId}/analyze`)
+      .post(`/v2/plants/${plantId}/analyze`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({});
 
     // Reject the result
     const res = await request(app)
-      .post(`/api/v2/plants/${plantId}/analysis/decision`)
+      .post(`/v2/plants/${plantId}/analysis/decision`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({ decision: 'reject' });
 
@@ -430,7 +430,7 @@ describe('v2 AI Analysis Workflow', () => {
 
     // Trying to accept after reject should fail (no pending)
     const res2 = await request(app)
-      .post(`/api/v2/plants/${plantId}/analysis/decision`)
+      .post(`/v2/plants/${plantId}/analysis/decision`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
       .send({ decision: 'accept' });
     expect(res2.status).toBe(404);
