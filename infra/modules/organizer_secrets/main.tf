@@ -12,11 +12,11 @@
 # Store) — provider secret storage and client auth are distinct concerns.
 resource "aws_secretsmanager_secret" "openai" {
   name                    = var.secret_name
-  description             = "OpenAI provider API key for organizer recognition (${var.environment})"
+  description             = "OpenAI provider API key for ${var.service} (${var.environment})"
   recovery_window_in_days = var.recovery_window_days
 
   tags = {
-    Name = "organizer-openai-${var.environment}"
+    Name = "${var.service}-openai-${var.environment}"
   }
 }
 

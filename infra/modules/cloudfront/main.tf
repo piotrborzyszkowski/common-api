@@ -69,7 +69,9 @@ resource "aws_cloudfront_distribution" "this" {
       origin_protocol_policy   = "http-only"
       origin_ssl_protocols     = ["TLSv1.2"]
       origin_keepalive_timeout = 5
-      origin_read_timeout      = 30
+      # AI endpoints (/plants/v2/ai/*) can take tens of seconds; 60 is the max
+      # without an AWS quota increase.
+      origin_read_timeout      = 60
     }
   }
 

@@ -149,6 +149,22 @@ resource "aws_iam_role_policy" "ecs_task_organizer_openai_secret" {
   })
 }
 
+# Same pattern for the plants AI key: the plants-api container fetches it at
+# runtime from Secrets Manager via the shared task role.
+resource "aws_iam_role_policy" "ecs_task_plants_openai_secret" {
+  name = "common-api-${var.environment}-plants-openai-secret"
+  role = aws_iam_role.ecs_task.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = var.plants_openai_secret_arn
+    }]
+  })
+}
+
 # When a feature-flag bucket is configured, the organizer task role needs read
 # access to that single config object. This is operational rollout config (not a
 # secret); the policy is only created when a bucket is set. When no explicit key
@@ -225,6 +241,12 @@ resource "aws_ecs_task_definition" "app" {
         { name = "COGNITO_USER_POOL_ID", value = var.plants_cognito_user_pool_id },
         { name = "COGNITO_CLIENT_ID", value = var.plants_cognito_client_id },
         { name = "COGNITO_REGION", value = var.aws_region },
+        # AI endpoints (/v2/ai/*): only non-sensitive identifiers here — the
+        # OpenAI key itself is fetched at runtime from Secrets Manager by the
+        # task role (see ecs_task_plants_openai_secret).
+        { name = "PLANTS_AI_PROVIDER", value = "openai" },
+        { name = "PLANTS_AI_MODEL", value = var.plants_ai_model },
+        { name = "PLANTS_AI_API_KEY_SECRET_ID", value = var.plants_openai_secret_name },
       ]
 
       logConfiguration = local.log_config
