@@ -55,6 +55,12 @@ zone_delegated() {
   return 1
 }
 
+# Always init before applying: -reconfigure makes it idempotent, and it (re)installs
+# any modules added to main.tf since the last run. Without this, adding a new module
+# (e.g. plants_secrets) fails apply with "Module not installed" until init is re-run.
+log "terraform init (install modules + S3 backend)..."
+tf_init
+
 if [[ -n "${DOMAIN}" ]]; then
   log "Phase 1/3: ensure Route 53 hosted zone for ${DOMAIN} exists..."
   tf_apply -target=module.dns_lambda
