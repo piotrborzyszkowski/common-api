@@ -76,6 +76,16 @@ module "chores_cognito" {
   name_prefix = "chores"
 }
 
+# Shared user directory for the common users API (users-api). New apps
+# authenticate against this pool; the per-app pools above remain until their
+# users are migrated. See docs/USERS_API.md.
+module "common_users_cognito" {
+  source = "./modules/cognito"
+
+  environment = var.environment
+  name_prefix = "common-users"
+}
+
 module "ecs" {
   source = "./modules/ecs"
 

@@ -72,6 +72,15 @@ output "chores_cognito_app_client_id" {
   value = module.chores_cognito.app_client_id
 }
 
+# Common users outputs
+output "common_users_cognito_user_pool_id" {
+  value = module.common_users_cognito.user_pool_id
+}
+
+output "common_users_cognito_app_client_id" {
+  value = module.common_users_cognito.app_client_id
+}
+
 # Organizer outputs
 output "organizer_taxonomy_table_name" {
   value = module.organizer_dynamodb.taxonomy_table_name

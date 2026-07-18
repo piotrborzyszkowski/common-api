@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [plants, chores, organizer, baking]
+        service: [plants, chores, organizer, baking, users]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
