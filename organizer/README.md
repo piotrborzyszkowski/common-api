@@ -50,7 +50,11 @@ src/
 
 Add new recognition-area endpoints to `src/routes/v1/` and mount them from
 `src/app.ts`. Endpoints that should be protected reuse `appAuthMiddleware` +
-`rateLimitMiddleware` (see `routes/v1/recognition.ts`). Shared logic belongs in
+`rateLimitMiddleware` (see `routes/v1/recognition.ts`), followed by
+`optionalCognitoAuth` + `requireEntitlement('organizer')` — the app key stays
+the required gate, and a Cognito access token, when also presented, adds
+per-user identity (`req.userId`) gated on the `organizer` entitlement. Requests
+without a Bearer token stay app-scoped and anonymous. Shared logic belongs in
 `src/services/`; new request/response shapes go in `src/models/`. The pipeline
 in `recognitionService.ts` already has distinct seams for **auth**, **image
 preprocessing**, **model invocation**, and **taxonomy lookup** — extend those

@@ -2,6 +2,7 @@ import Fastify, { FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import { loadConfig } from './config';
 import { cognitoAuthHook } from './auth/cognito';
+import { requireEntitlement } from './auth/entitlement';
 import { healthRoutes } from './routes/health';
 import { templateRoutes } from './routes/templates';
 import { familyRoutes } from './routes/families';
@@ -40,9 +41,12 @@ export async function buildApp(): Promise<FastifyInstance> {
       return;
     }
 
-    // Apply auth to all other /v1 routes
+    // Apply auth to all other /v1 routes, then gate on the 'chores' entitlement.
     if (url.startsWith('/v1')) {
       await cognitoAuthHook(request, reply);
+      // cognitoAuthHook sends a 401 on failure; stop before entitlement check.
+      if (reply.sent) return;
+      await requireEntitlement('chores')(request, reply);
     }
   });
 

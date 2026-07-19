@@ -9,6 +9,8 @@
  */
 import { Router, Request, Response } from 'express';
 import { appAuthMiddleware } from '../../middleware/appAuth';
+import { optionalCognitoAuth } from '../../middleware/cognitoAuth';
+import { requireEntitlement } from '../../middleware/entitlement';
 import { asyncHandler } from '../../errors';
 import { loadConfig } from '../../config';
 import { parseTemplateRating } from '../../models/templateRating';
@@ -16,8 +18,11 @@ import { submitRating } from '../../services/ratingService';
 
 const router = Router();
 
-// All rating endpoints require a valid app key.
+// All rating endpoints require a valid app key. A Cognito access token, when
+// also presented, adds user identity and is gated on the 'baking' entitlement.
 router.use(appAuthMiddleware);
+router.use(optionalCognitoAuth);
+router.use(requireEntitlement('baking'));
 
 // POST /v1/template-ratings
 // Body: { templateId, version, rating, comment?, bakeId? }

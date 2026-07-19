@@ -14,6 +14,8 @@
  */
 import { Router, Request, Response } from 'express';
 import { appAuthMiddleware } from '../../middleware/appAuth';
+import { optionalCognitoAuth } from '../../middleware/cognitoAuth';
+import { requireEntitlement } from '../../middleware/entitlement';
 import { rateLimitMiddleware } from '../../middleware/rateLimit';
 import { ApiError, asyncHandler } from '../../errors';
 import { getFlag } from '../../services/featureFlags';
@@ -25,8 +27,12 @@ import { logger } from '../../config/logger';
 const router = Router();
 
 // All organizer endpoints require a valid app key, then rate-limit per key.
+// A Cognito access token, when also presented, adds user identity and is gated
+// on the 'organizer' entitlement.
 router.use(appAuthMiddleware);
 router.use(rateLimitMiddleware);
+router.use(optionalCognitoAuth);
+router.use(requireEntitlement('organizer'));
 
 // POST /v1/organizer/accessory-suggestions
 // Body: { itemName, brand?, category?, tags?, locale?, marketplace? }

@@ -11,6 +11,8 @@
  */
 import { Router, Request, Response } from 'express';
 import { appAuthMiddleware } from '../../middleware/appAuth';
+import { optionalCognitoAuth } from '../../middleware/cognitoAuth';
+import { requireEntitlement } from '../../middleware/entitlement';
 import { rateLimitMiddleware } from '../../middleware/rateLimit';
 import { asyncHandler } from '../../errors';
 import { loadConfig } from '../../config';
@@ -20,8 +22,12 @@ import { runRecognition } from '../../services/recognitionService';
 const router = Router();
 
 // All recognition endpoints require a valid app key, then rate-limit per key.
+// A Cognito access token, when also presented, adds user identity and is gated
+// on the 'organizer' entitlement.
 router.use(appAuthMiddleware);
 router.use(rateLimitMiddleware);
+router.use(optionalCognitoAuth);
+router.use(requireEntitlement('organizer'));
 
 // POST /v1/recognition/recognize
 // Body: { image: <base64 | data-URI>, mimeType?: string }

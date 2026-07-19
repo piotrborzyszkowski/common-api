@@ -140,6 +140,15 @@ Full API spec: see `openapi.yaml`.
 3. Use the `AccessToken` from the response as `Authorization: Bearer <token>`
 4. Call `POST /api/v1/families` to create your family (links your Cognito user to a family)
 
+### Entitlements
+
+Authenticated `/v1` routes also run `requireEntitlement('chores')` after JWT
+verification (`src/auth/entitlement.ts`), matching the shared model in
+`docs/USERS_API.md`. It reads the `custom:entitlements` claim onto
+`request.entitlements`. Enforcement is **off by default** (missing entitlement is
+allowed and logged at debug); set `ENFORCE_ENTITLEMENTS=true` to return `403`
+`{ error, required: "chores" }` for tokens that lack the `chores` entitlement.
+
 ## Deployment
 
 See `../infra/` for Terraform infrastructure. The deployment flow:

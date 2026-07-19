@@ -7,6 +7,10 @@ declare module 'fastify' {
   interface FastifyRequest {
     userId: string;
     familyId?: string;
+    /** Raw access-token claims, used by requireEntitlement. */
+    tokenClaims?: Record<string, unknown>;
+    /** Products the user is entitled to, parsed from the access token. */
+    entitlements?: string[];
   }
 }
 
@@ -83,6 +87,7 @@ export async function cognitoAuthHook(
   try {
     const payload = await verifyToken(token);
     request.userId = payload.sub as string;
+    request.tokenClaims = payload as Record<string, unknown>;
   } catch (err) {
     request.log.warn({ err }, 'JWT verification failed');
     reply.code(401).send({ error: 'Invalid or expired token' });
