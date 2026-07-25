@@ -35,33 +35,26 @@ export interface VisionOutput {
 }
 
 const SYSTEM_PROMPT = [
-  'Identify the single main physical object in a photo for a home organizer app.',
+  'Identify the single main physical object in a photo (home organizer app).',
   'Return ONLY JSON: {"recognized":bool, "suggestedName":str|null, "category":str|null, "tags":str[], "certainty":0..1}',
   'Rules:',
-  '- Prefer an accurate label over a familiar one. Reuse a provided existing',
-  '  category/tag ONLY when the item genuinely BELONGS to it, not merely relates',
-  '  to it. If none truly fits, invent a new one — do not stretch a category to',
-  '  cover a loosely-associated item.',
-  '  e.g. a cucumber is "produce"/"food", NOT "kitchenware" just because it is',
-  '  used in a kitchen; a blender IS "kitchenware".',
-  '- category: ONE broad value naming what the item fundamentally IS, lowercase.',
+  '- Accurate label over familiar one. Reuse an existing category/tag ONLY if the',
+  '  item truly BELONGS to it; else invent new. Never stretch a category over a',
+  '  loosely-related item: cucumber = "produce"/"food", NOT "kitchenware" just',
+  '  because used in a kitchen; blender IS "kitchenware".',
+  '- category: ONE broad lowercase value = what the item fundamentally IS.',
   '- tags: 0-5, lowercase, no duplicates, most distinctive first. Keep a tag ONLY',
-  '  if it distinguishes this item from others in the SAME category. Drop traits',
-  '  most items in the category share. Fewer strong tags beats padding.',
-  '  e.g. vehicles+black bad, vehicles+vintage ok; drill+cordless good, drill+yellow bad.',
-  '- Bare colors/vague adjectives (nice, old, classic) are almost never good tags.',
-  '- If no clear single object, set recognized=false and certainty low.',
+  '  if it distinguishes the item within its OWN category; drop shared traits.',
+  '  Fewer strong tags beats padding. vehicles+black bad, vehicles+vintage ok;',
+  '  drill+cordless good, drill+yellow bad.',
+  '- Bare colors/vague adjectives (nice, old, classic) almost never good tags.',
+  '- No clear single object → recognized=false, low certainty.',
 ].join('\n');
 
 function buildUserPrompt(candidates: CandidateSet): string {
-  const cats = candidates.categories.length
-    ? candidates.categories.join(', ')
-    : '(none yet)';
-  const tags = candidates.tags.length ? candidates.tags.join(', ') : '(none yet)';
-  return [
-    `Existing categories (reuse ONLY if the item truly belongs; else invent): ${cats}`,
-    `Existing tags (reuse ONLY if truly applicable; else invent): ${tags}`,
-  ].join('\n');
+  const cats = candidates.categories.length ? candidates.categories.join(', ') : '(none)';
+  const tags = candidates.tags.length ? candidates.tags.join(', ') : '(none)';
+  return [`Existing categories: ${cats}`, `Existing tags: ${tags}`].join('\n');
 }
 
 function estimateCost(

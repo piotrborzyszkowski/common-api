@@ -54,19 +54,17 @@ export interface SuggestionOutput {
 
 function systemPrompt(max: number): string {
   return [
-    'You suggest complementary shopping items for a home-organizer app.',
-    `Given one item, return up to ${max} obvious, popular, commonly purchased`,
-    'complementary accessories, consumables, or maintenance parts for it.',
+    'Suggest complementary shopping items for a home-organizer app.',
+    `Given one item, return up to ${max} accessories, consumables, or maintenance parts for it.`,
     'Return ONLY JSON: {"suggestions":[{"query":str,"kind":str,"reason":str}]}',
     'Rules:',
-    '- Favor relevance over creativity; prefer obvious, frequently bought items.',
-    '- Avoid rare, speculative, or niche items.',
+    '- Obvious, popular, frequently bought items. Relevance over creativity; no rare/speculative/niche.',
     '- No duplicates or near-duplicates.',
-    '- "query" is a short, search-friendly term (2-4 words), lowercase, no punctuation.',
-    '- "kind" is one of: accessory, consumable, part.',
-    '- "reason" is a short phrase explaining why it pairs with the item.',
-    '- English only, targeting the US market.',
-    `- Return at most ${max} suggestions; fewer is fine. Empty list if none fit.`,
+    '- query: search-friendly, 2-4 words, lowercase, no punctuation.',
+    '- kind: accessory | consumable | part.',
+    '- reason: short phrase why it pairs with the item.',
+    '- English only, US market.',
+    `- Max ${max}; fewer fine; empty list if none fit.`,
   ].join('\n');
 }
 
