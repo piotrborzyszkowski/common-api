@@ -1,11 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { cognitoAuthMiddleware } from '../../middleware/cognitoAuth';
+import { requireEntitlement } from '../../middleware/entitlement';
 import * as dynamo from '../../services/dynamoService';
 import { runAiAnalysisPipeline } from '../../services/aiGateway';
 import { logger } from '../../config/logger';
 
 const router = Router();
 router.use(cognitoAuthMiddleware);
+router.use(requireEntitlement('plants'));
 
 const AI_ANALYSIS_DAILY_LIMIT = parseInt(process.env.AI_ANALYSIS_DAILY_LIMIT || '10', 10);
 

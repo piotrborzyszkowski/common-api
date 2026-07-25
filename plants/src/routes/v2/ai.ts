@@ -14,6 +14,7 @@
  */
 import { Router, Request, Response } from 'express';
 import { cognitoAuthMiddleware } from '../../middleware/cognitoAuth';
+import { requireEntitlement } from '../../middleware/entitlement';
 import * as dynamo from '../../services/dynamoService';
 import {
   AiRefusalError,
@@ -27,6 +28,7 @@ import { logger } from '../../config/logger';
 
 const router = Router();
 router.use(cognitoAuthMiddleware);
+router.use(requireEntitlement('plants'));
 
 const ALLOWED_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const AI_QUOTA_RESOURCE = 'AI_V2';

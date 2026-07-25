@@ -1,9 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { cognitoAuthMiddleware } from '../../middleware/cognitoAuth';
+import { requireEntitlement } from '../../middleware/entitlement';
 import * as dynamo from '../../services/dynamoService';
 
 const router = Router();
 router.use(cognitoAuthMiddleware);
+router.use(requireEntitlement('plants'));
 
 // POST /areas
 router.post('/', async (req: Request, res: Response) => {

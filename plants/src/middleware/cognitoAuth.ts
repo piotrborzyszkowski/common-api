@@ -7,6 +7,7 @@ declare global {
     interface Request {
       userId: string;
       userEmail?: string;
+      tokenClaims?: Record<string, unknown>;
     }
   }
 }
@@ -49,6 +50,7 @@ export async function cognitoAuthMiddleware(
     const payload = await getVerifier().verify(token);
     req.userId = payload.sub;
     req.userEmail = (payload as Record<string, unknown>).email as string | undefined;
+    req.tokenClaims = payload as unknown as Record<string, unknown>;
     next();
   } catch (err) {
     logger.warn('JWT verification failed', { error: (err as Error).message });
