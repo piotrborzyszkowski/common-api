@@ -281,6 +281,140 @@ describe('POST /v2/ai/care-plan (F3)', () => {
   });
 });
 
+describe('/v2/ai v3 local conditions', () => {
+  const OUTDOOR = {
+    setting: 'outdoor',
+    outdoor: { climateZone: { system: 'USDA', zone: '7b' }, windExposure: 'windy' },
+  };
+  const INDOOR = { setting: 'indoor', indoor: { humidity: { level: 'humid', percent: 65 } } };
+
+  it('stamps schemaVersion 3 on identify and suggest responses', async () => {
+    for (const [path, body] of [
+      ['/v2/ai/identify', { textNote: 'big leaves' }],
+      ['/v2/ai/suggest', {}],
+    ] as const) {
+      const res = await request(app)
+        .post(path)
+        .set('Authorization', `Bearer ${TOKEN}`)
+        .send(body);
+      expect(res.status).toBe(200);
+      expect(res.body.schemaVersion).toBe(3);
+    }
+  });
+
+  it('returns the winter and container blocks for an outdoor request', async () => {
+    setMockAiScript([{ kind: 'result', value: { candidates: [mockCandidate()] } }]);
+    const res = await request(app)
+      .post('/v2/ai/identify')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ textNote: 'shrub in the border', conditions: OUTDOOR });
+
+    expect(res.status).toBe(200);
+    const care = res.body.candidates[0].care;
+    expect(care.winter.survivesWinterOutdoors).toBe(true);
+    expect(care.container.potSuitable).toBe(true);
+    expect(care.container.minPot.diameterCm).toBe(30);
+    // Humidity boosting is an indoor-only intervention.
+    expect(care.humidity.boost).toBeNull();
+  });
+
+  it('nulls the outdoor-only blocks for an indoor request', async () => {
+    setMockAiScript([{ kind: 'result', value: { candidates: [mockCandidate()] } }]);
+    const res = await request(app)
+      .post('/v2/ai/identify')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ textNote: 'plant on my desk', conditions: INDOOR });
+
+    expect(res.status).toBe(200);
+    const care = res.body.candidates[0].care;
+    expect(care.winter).toBeNull();
+    expect(care.container).toBeNull();
+    expect(care.humidity.boost).toBe('none');
+  });
+
+  it('rejects a malformed conditions object without consuming quota', async () => {
+    const res = await request(app)
+      .post('/v2/ai/identify')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ textNote: 'x', conditions: { setting: 'greenhouse' } });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('conditions.setting');
+    expect(quotaMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects an indoor setting carrying outdoor conditions', async () => {
+    const res = await request(app)
+      .post('/v2/ai/identify')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ textNote: 'x', conditions: { ...INDOOR, outdoor: OUTDOOR.outdoor } });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('must be omitted');
+  });
+
+  it('rejects a placement branch that contradicts the setting', async () => {
+    const res = await request(app)
+      .post('/v2/ai/suggest')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({
+        conditions: INDOOR,
+        placement: { outdoor: { directSunHours: 6, sunDirection: 'S' } },
+      });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('conflicts');
+    expect(quotaMock).not.toHaveBeenCalled();
+  });
+
+  it('accepts a full suggest payload with placement and constraints', async () => {
+    const res = await request(app)
+      .post('/v2/ai/suggest')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({
+        areaName: 'Front border',
+        conditions: OUTDOOR,
+        placement: {
+          outdoor: {
+            directSunHours: 6,
+            sunDirection: 'SW',
+            windOverride: 'sheltered',
+            temperatureOffset: { direction: 'warmer', approxC: 2 },
+          },
+        },
+        constraints: { petSafeRequired: true, potOnly: true, maxHeightCm: 150, effort: 'low' },
+      });
+    expect(res.status).toBe(200);
+    expect(res.body.schemaVersion).toBe(3);
+  });
+
+  it('drops candidates violating a hard constraint', async () => {
+    const toxic = mockCandidate();
+    toxic.name = 'Toxic';
+    toxic.care.toxicity = {
+      toxicToCats: true,
+      toxicToDogs: true,
+      toxicToHumans: false,
+      notes: 'Toxic to pets.',
+    };
+    setMockAiScript([{ kind: 'result', value: { candidates: [toxic, mockCandidate()] } }]);
+
+    const res = await request(app)
+      .post('/v2/ai/suggest')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ conditions: OUTDOOR, constraints: { petSafeRequired: true } });
+
+    expect(res.status).toBe(200);
+    expect(res.body.candidates.map((c: { name: string }) => c.name)).toEqual(['Candidate']);
+  });
+
+  it('rejects malformed constraints', async () => {
+    const res = await request(app)
+      .post('/v2/ai/suggest')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ constraints: { effort: 'extreme' } });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('constraints.effort');
+  });
+});
+
 describe('/v2/ai body handling', () => {
   it('returns the JSON error envelope for malformed JSON bodies', async () => {
     const res = await request(app)
@@ -308,5 +442,56 @@ function mockCandidate() {
     phMin: 6,
     phMax: 7,
     phDescriptor: 'neutral',
+    care: {
+      watering: {
+        need: 'moderate',
+        patternType: 'EVERY_N_DAYS',
+        everyNDays: 7,
+        timesPerWeek: null,
+        winterFactor: 2,
+        amount: 'thorough',
+        method: 'soak_and_dry',
+        checkBeforeWatering: 'Top 2 cm dry.',
+      },
+      sun: {
+        category: 'partial_sun',
+        minDirectHours: 3,
+        maxDirectHours: 6,
+        toleratesMiddaySun: true,
+      },
+      soil: {
+        types: ['loam'],
+        drainage: 'well_drained',
+        phMin: 6,
+        phMax: 7,
+        phDescriptor: 'neutral',
+        amendment: null,
+      },
+      humidity: { preferred: 'average', toleratesDryAir: true, boost: 'none' },
+      temperature: { idealMinC: 15, idealMaxC: 25, survivalMinC: -10 },
+      // `notes` is widened so tests can swap in a toxic variant.
+      toxicity: {
+        toxicToCats: false,
+        toxicToDogs: false,
+        toxicToHumans: false,
+        notes: null as string | null,
+      },
+      winter: {
+        survivesWinterOutdoors: true,
+        hardyToZone: '5b',
+        needsCover: false,
+        coverMethod: null,
+        canOverwinterIndoors: null,
+        overwintering: null,
+        borderline: false,
+      },
+      container: {
+        potSuitable: true,
+        minPot: { diameterCm: 30, depthCm: 25, volumeL: 15 },
+        frostProofPotNeeded: true,
+        notes: null,
+      },
+    },
+    disambiguation: null,
   };
 }

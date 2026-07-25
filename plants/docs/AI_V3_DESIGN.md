@@ -1,9 +1,16 @@
 # AI v3 — Prompt & Schema Design (identify / suggest with local conditions)
 
-Status: **design only — not implemented**. This evolves the current `/v2/ai/identify` and
-`/v2/ai/suggest` contracts (`plants/src/llm/{types,schemas,prompts}.ts`) to make care data
-structured (reminder- and icon-ready) and to feed real local conditions into the model.
-`/v2/ai/care-plan` is untouched except where noted.
+Status: **implemented**. The shipped client contract is
+[`AI_API.md`](./AI_API.md) — read that for integration; this document records the design
+rationale and the decisions taken along the way.
+
+This evolves the `/v2/ai/identify` and `/v2/ai/suggest` contracts
+(`plants/src/llm/{types,schemas,prompts,validation}.ts`,
+`plants/src/services/aiService.ts`) to make care data structured (reminder- and
+icon-ready) and to feed real local conditions into the model. `/v2/ai/care-plan` gained the
+same `conditions` input and a rule that structured care wins over species defaults.
+
+See §8 for where the implementation deliberately departs from this design.
 
 ---
 
@@ -379,3 +386,32 @@ Deliberately left out for now (noted for later):
 - **Growth spec** (`{minCm, maxCm}` height/spread + growth rate enum) replacing the
   `heightRange` string — do together with the string-field deprecation pass.
 - **Mature-size vs available-space check** in suggest (client sends spot dimensions).
+
+
+## 8. Where the implementation departs from this design
+
+Recorded so the reasoning is not lost; `AI_API.md` documents the shipped behavior.
+
+1. **Deterministic repair instead of a repair-retry.** §5.6 proposed one retry on a
+   conditional-consistency violation, then 502. Implemented as in-place repair with no
+   second call: strict structured outputs already guarantee the *shape*, so only semantics
+   can drift, and re-running an expensive (often vision) call over one bad sub-field is a
+   poor trade in both cost and latency. Values that genuinely cannot be repaired are left
+   `null` — "unknown" is a state the client renders, whereas a fabricated hardiness verdict
+   could get a plant killed.
+2. **`care` is nullable and all-or-nothing.** Rather than always-present with per-field
+   defaults, a `care` block missing any sub-block becomes `null` wholesale. One null check
+   for the client instead of eight, and the server never invents care data that would read
+   as authoritative.
+3. **`schemaVersion` is stamped server-side**, not requested from the model. A field the
+   model cannot emit is a field it cannot get wrong.
+4. **`borderline` forces `needsCover: true` in code**, not just in the prompt — it is a
+   safety-relevant implication, so it is enforced rather than requested.
+5. **The v2 `CANDIDATES_SCHEMA` and `normalizeCandidates` were deleted**, not kept
+   alongside v3. Backward compatibility lives in the *response fields* (the prose fields
+   are still present and populated), which is what pre-v3 clients actually read; keeping a
+   parallel v2 code path would have been dead code.
+6. **`directSunHours` accepts 0–24 on both branches** instead of 0–12 indoor / 0–16
+   outdoor. A validator that rejects physically possible input is a bug waiting to happen.
+7. **`maxHeightCm` stayed a preference, not a hard filter**, because the structured growth
+   spec is still deferred (§7) — there is no numeric height to filter on.

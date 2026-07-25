@@ -25,6 +25,7 @@ import {
 } from '../../services/aiService';
 import { loadAiConfig } from '../../config/ai';
 import { logger } from '../../config/logger';
+import { parseConditions, parseConstraints, parsePlacement } from '../../llm/validation';
 
 const router = Router();
 router.use(cognitoAuthMiddleware);
@@ -110,6 +111,11 @@ router.post('/identify', async (req: Request, res: Response) => {
         .json({ error: 'Provide at least one of photoBase64, textNote, voiceTranscript' });
     }
 
+    // Validated before the quota gate: a malformed body must cost neither
+    // quota nor an upstream call.
+    const conditions = parseConditions(body.conditions);
+    if (!conditions.ok) return res.status(400).json({ error: conditions.error });
+
     if (!(await checkQuota(req, res))) return;
 
     const result = await identifyPlant({
@@ -120,6 +126,7 @@ router.post('/identify', async (req: Request, res: Response) => {
       areaName: str(body.areaName),
       areaDescription: str(body.areaDescription),
       climateContext: str(body.climateContext),
+      conditions: conditions.value,
       locale: str(body.locale) || 'en',
     });
 
@@ -148,6 +155,17 @@ router.post('/suggest', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'existingPlants must be an array of strings' });
     }
 
+    // Validated before the quota gate: a malformed body must cost neither
+    // quota nor an upstream call.
+    const conditions = parseConditions(body.conditions);
+    if (!conditions.ok) return res.status(400).json({ error: conditions.error });
+
+    const placement = parsePlacement(body.placement, conditions.value?.setting);
+    if (!placement.ok) return res.status(400).json({ error: placement.error });
+
+    const constraints = parseConstraints(body.constraints);
+    if (!constraints.ok) return res.status(400).json({ error: constraints.error });
+
     if (!(await checkQuota(req, res))) return;
 
     const result = await suggestPlantsForArea({
@@ -159,6 +177,9 @@ router.post('/suggest', async (req: Request, res: Response) => {
       textNote: str(body.textNote),
       voiceTranscript: str(body.voiceTranscript),
       climateContext: str(body.climateContext),
+      conditions: conditions.value,
+      placement: placement.value,
+      constraints: constraints.value,
       locale: str(body.locale) || 'en',
     });
 
@@ -189,6 +210,9 @@ router.post('/care-plan', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'existingReminders must be an array' });
     }
 
+    const conditions = parseConditions(body.conditions);
+    if (!conditions.ok) return res.status(400).json({ error: conditions.error });
+
     if (!(await checkQuota(req, res))) return;
 
     const result = await generateCarePlan({
@@ -196,6 +220,7 @@ router.post('/care-plan', async (req: Request, res: Response) => {
       area: (body.area as Record<string, unknown> | null | undefined) ?? null,
       existingReminders: body.existingReminders as unknown[] | undefined,
       climateContext: str(body.climateContext),
+      conditions: conditions.value,
       locale: str(body.locale) || 'en',
     });
 

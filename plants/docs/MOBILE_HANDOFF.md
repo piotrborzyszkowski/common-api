@@ -1,0 +1,388 @@
+# Plantera Mobile — Backend Handoff
+
+**Audience:** the agent/engineer building the Plantera mobile client.
+**Backend:** `plants-api` (this repo, `plants/`), Node + Express + DynamoDB,
+authenticated with AWS Cognito.
+**Scope:** everything the client needs to connect, register a user, sign in, and
+call the API — including the v3 AI contract.
+
+Companion documents:
+
+| Document | What it covers |
+|---|---|
+| [`AI_API.md`](./AI_API.md) | **Full AI contract.** Read it before implementing identify / suggest / care-plan. |
+| [`AI_V3_DESIGN.md`](./AI_V3_DESIGN.md) | Why the AI schema looks the way it does; deferred ideas. |
+| [`../../docs/USERS_API.md`](../../docs/USERS_API.md) | The future shared auth service (not deployed — see §3.4). |
+
+---
+
+## 1. Connecting
+
+### 1.1 Base URL
+
+Public traffic goes CloudFront → nginx → the `plants-api` container. nginx
+routes by path prefix and **strips it** before proxying:
+
+```
+https://<api-host>/plants/v2/plants     →  plants-api  GET /v2/plants
+https://<api-host>/plants/v2/ai/identify →  plants-api  POST /v2/ai/identify
+```
+
+- Dev host follows the pattern `api-dev.<domain>` (e.g.
+  `https://api-dev.nobssoftware.eu`). Confirm the exact host with the backend
+  team per environment — it is Terraform-configured, not hard-coded.
+- The `/plants` prefix is required on the gateway and **must not** be sent when
+  talking to the service directly.
+- Local development: `http://localhost:3002/v2/...` (no prefix). Default port
+  3002, override with `PORT`.
+
+Make the prefix a single build-time constant. Everything else in this document
+uses service-relative paths (`/v2/...`).
+
+### 1.2 Transport conventions
+
+- JSON only, `Content-Type: application/json`, request and response.
+- Default body limit is Express' 100 KB; the `/v2/ai` routes allow **15 MB**
+  (for base64 photos). Exceeding it → `413 { "error": "Request body too large" }`.
+- Malformed JSON → `400 { "error": "Request body is not valid JSON" }`.
+- CORS is fully open (no allowlist). Irrelevant for a native client; relevant if
+  you ever ship a web build — don't rely on it staying that way.
+- No global API version prefix. The plants service versions its own routes
+  (`/v2`); the AI response payloads carry their own `schemaVersion`.
+
+### 1.3 Health
+
+`GET /health` (unauthenticated) → `{ "status": "ok", "timestamp": "<iso>" }`.
+Useful as a connectivity probe; it does not check DynamoDB or the AI provider.
+
+---
+
+## 2. Authentication
+
+### 2.1 What the API expects
+
+Every protected endpoint requires a **Cognito access token** (not the ID token):
+
+```
+Authorization: Bearer <cognito-access-jwt>
+```
+
+The server verifies it locally with `aws-jwt-verify` against the configured
+user pool, requiring `token_use: "access"` and a matching client id. On success
+the user's `sub` becomes the record owner for all reads and writes — there is
+no user id in any request body or path.
+
+Failure modes:
+
+| Response | Cause |
+|---|---|
+| `401 { "error": "Missing or invalid Authorization header" }` | No header, or not `Bearer `-prefixed |
+| `401 { "error": "Invalid or expired token" }` | Signature, expiry, `token_use` or client-id mismatch |
+
+### 2.2 Which user pool
+
+**Today the client authenticates directly against Cognito.** `plants-api` has
+no login endpoint — it only *verifies* tokens.
+
+The pool is `plantera-<environment>` (Terraform `name_prefix = "plantera"`),
+which is **separate** from the `common-users-<environment>` pool intended for
+the future shared users service. Point the mobile app at the `plantera-*` pool
+and get the two values from the backend team per environment:
+
+- `COGNITO_USER_POOL_ID`
+- `COGNITO_CLIENT_ID`
+
+The app client is created with `generate_secret = false`, i.e. a **public
+client** — correct for mobile, and no client secret to embed.
+
+### 2.3 Pool configuration the client must match
+
+| Setting | Value |
+|---|---|
+| Sign-in identifier | **email** (case-insensitive); there is no separate username |
+| Email verification | required, auto-sent code on sign-up |
+| Password policy | min 8 chars, ≥1 lowercase, ≥1 uppercase, ≥1 number; **symbols not required** |
+| Access token lifetime | 1 hour |
+| ID token lifetime | 1 hour |
+| Refresh token lifetime | 30 days |
+| Enabled auth flows | `USER_PASSWORD_AUTH`, `USER_SRP_AUTH`, `REFRESH_TOKEN_AUTH` |
+| Account recovery | verified email |
+| User-existence errors | suppressed (`prevent_user_existence_errors = ENABLED`) |
+
+Validate the password against that policy **on the device** before calling
+Cognito — it is a far better experience than round-tripping an
+`InvalidPasswordException`.
+
+Because user-existence errors are suppressed, login and forgot-password
+responses deliberately do not reveal whether an email is registered. Do not
+build UI that claims "no account with that email".
+
+### 2.4 Token lifecycle
+
+1. Store `accessToken`, `idToken`, `refreshToken` in the platform secure store
+   (Keychain / Keystore) — never in plain preferences.
+2. Send **`accessToken`** as the bearer on every API call.
+3. Refresh proactively — the access token expires after 1 hour. Refresh on a
+   timer or on the first `401`, then retry the request once.
+4. `REFRESH_TOKEN_AUTH` returns a new access + ID token but **not** a new
+   refresh token. Keep using the original until it expires at 30 days, then
+   force a full re-login.
+5. Global sign-out revokes **every** session for that user, not just the current
+   device. Use it for "sign out everywhere", not for the normal sign-out button
+   (for that, just discard the local tokens).
+
+---
+
+## 3. Registration and account flows
+
+Implemented client-side against Cognito (AWS Amplify Auth or the Cognito
+Identity Provider SDK). No backend endpoint is involved.
+
+### 3.1 Sign-up
+
+1. **`SignUp`** with `email` (as the username) + `password`, plus any optional
+   attributes such as `name`. Cognito emails a confirmation code automatically.
+2. **`ConfirmSignUp`** with the email + the 6-digit code.
+3. **`ResendConfirmationCode`** if the code expired or was lost.
+4. **`InitiateAuth`** (`USER_PASSWORD_AUTH`, or SRP if your SDK prefers it) to
+   get the token triple.
+
+Signing in before confirming fails with `UserNotConfirmedException` — route
+that error straight back to the confirmation screen rather than showing a
+generic failure, and offer "resend code" there.
+
+### 3.2 Password reset
+
+`ForgotPassword` (email) → user receives a code → `ConfirmForgotPassword`
+(email + code + new password). Same password policy applies.
+
+### 3.3 Error mapping
+
+Handle at minimum:
+
+| Cognito exception | Meaning | Suggested UI |
+|---|---|---|
+| `UsernameExistsException` | Email already registered | "Account exists — sign in instead" |
+| `InvalidPasswordException` | Fails the policy | Inline password-rule hint |
+| `CodeMismatchException` / `ExpiredCodeException` | Bad or stale code | Re-enter, offer resend |
+| `UserNotConfirmedException` | Never confirmed | Jump to confirmation screen |
+| `NotAuthorizedException` | Wrong credentials, or expired refresh token | "Check email and password" / force re-login |
+| `LimitExceededException` / `TooManyRequestsException` | Throttled | Back off, ask to retry shortly |
+
+### 3.4 Important: the shared users-api is not live
+
+A `users/` service exists in this repo that wraps all of the above behind a
+clean REST API (`POST /v1/auth/register`, `/confirm`, `/login`, `/refresh`,
+`/logout`, `/forgot-password`, `GET /v1/users/me`, …), backed by the shared
+`common-users-*` pool.
+
+**It is not deployed.** There is no `users-api` container in the ECS task
+definition and no `/users/` location in the nginx config, so it is unreachable
+in every environment today.
+
+Consequences for the mobile client:
+
+- Build against Cognito directly, as described above.
+- Isolate all auth calls behind one interface (`AuthService`) so the eventual
+  switch to `users-api` is a single implementation swap.
+- Migrating means moving users between two different Cognito pools, which is
+  **not** transparent to the client. Confirm the timeline with the backend team
+  before committing to a release plan.
+
+---
+
+## 4. Core data endpoints
+
+All paths below are relative to the service (prepend `/plants` on the gateway).
+All require the bearer token except where noted. All errors use
+`{ "error": "<message>" }`.
+
+Every authenticated route also passes through an entitlement gate for the
+`plants` product. It reads the `custom:entitlements` claim and is **inactive by
+default** — it only returns `403 { "error": "Not entitled to this product",
+"required": "plants" }` when the server sets `ENFORCE_ENTITLEMENTS=true`. Handle
+the 403 now; it is cheaper than retrofitting it after it gets switched on.
+
+### 4.1 Areas
+
+| Method | Path | Notes |
+|---|---|---|
+| `POST` | `/v2/areas` | `name` required → `201` with the created area |
+| `GET` | `/v2/areas` | array of the user's areas |
+| `GET` | `/v2/areas/:areaId` | `?includePlants=true` embeds a `plants` array (optionally filtered by `&plantStatus=`) |
+| `PATCH` | `/v2/areas/:areaId` | partial update, body merged |
+| `POST` | `/v2/areas/:areaId/archive` | soft delete — sets `isArchived` |
+
+```typescript
+interface AreaItem {
+  areaId: string;
+  userId: string;
+  name: string;                 // required on create
+  description?: string;
+  location?: string;
+  soilType?: string;
+  phMin?: number;
+  phMax?: number;
+  lightCondition?: string;
+  isArchived: boolean;
+  createdAt: string;            // ISO 8601
+  updatedAt: string;
+}
+```
+
+There is no hard delete. Archiving is the only removal path.
+
+### 4.2 Plants
+
+| Method | Path | Notes |
+|---|---|---|
+| `POST` | `/v2/plants` | `nickname` required → `201`. `areaId`/`speciesId`, if sent, must exist and belong to the user (else `400`) |
+| `GET` | `/v2/plants` | `?status=planned\|planted\|removed` filter |
+| `GET` | `/v2/plants/:plantId` | **returns `{ plant, species }`**, not a bare plant — `species` is `null` when unset |
+| `PATCH` | `/v2/plants/:plantId` | partial update |
+| `POST` | `/v2/plants/:plantId/mark-planted` | idempotent when already `planted`; `400` if the plant is `removed` |
+
+```typescript
+interface PlantItem {
+  plantId: string;
+  userId: string;
+  areaId?: string;
+  nickname: string;             // required on create
+  speciesId?: string;
+  notes?: string;
+  status: "planned" | "planted" | "removed";   // defaults to "planned"
+  isArchived: boolean;
+  state?: PlantState;
+  plantedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+Note the asymmetry: list returns `PlantItem[]`, detail returns
+`{ plant, species }`. Model them as two separate response types.
+
+### 4.3 Species catalog
+
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| `GET` | `/v2/species` | **none** | `?search=`, `?limit=` (default 20, max 100), `?cursor=` |
+| `GET` | `/v2/species/:speciesId` | **none** | `404` when unknown |
+
+Public and cursor-paginated — safe to browse before the user has an account,
+and safe to cache aggressively on device.
+
+```typescript
+interface CatalogSpeciesItem {
+  speciesId: string;
+  commonName: string;
+  scientificName: string;
+  shortDescription?: string;
+  soilType?: string;
+  phMin?: number;
+  phMax?: number;
+  lightPreference?: string;
+  waterNeeds?: string;
+  growthRate?: string;
+  matureSize?: string;
+  tags?: string[];
+}
+```
+
+### 4.4 Legacy analysis flow
+
+`POST /v2/plants/:plantId/analyze` and `POST /v2/plants/:plantId/analysis/decision`
+still exist and are backed by a **stub** pipeline. They are legacy — build
+against `/v2/ai/*` instead.
+
+---
+
+## 5. AI endpoints (v3)
+
+Full contract in [`AI_API.md`](./AI_API.md). Summary:
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /v2/ai/identify` | Identify a plant the user **has** (photo / text / voice transcript) |
+| `POST /v2/ai/suggest` | Recommend plants for a spot the user **wants** to fill |
+| `POST /v2/ai/care-plan` | Turn one plant into a ready-to-insert reminder schedule |
+
+What matters most for the client:
+
+- **All three share one daily quota** (default 20 calls/user/day). `429` carries
+  `used` and `limit`. Validation errors (400) do not consume quota.
+- **Set the HTTP timeout to ≥ 60 s** and show progress; these calls can take
+  tens of seconds. Photos are raw base64 (no `data:` prefix) with a `mediaType`
+  from `image/jpeg|png|webp|gif`, capped at 10 MB.
+- **Send `conditions` whenever you have it.** It is the single biggest quality
+  lever: indoor + humidity, or outdoor + climate zone + wind exposure. Without
+  it the model cannot judge winter hardiness, and the outdoor-only response
+  blocks come back `null`. Collect it once during onboarding.
+- **Read `care`, not the prose.** Every candidate carries a structured `care`
+  object — watering cadence, sun category, soil, humidity, temperature,
+  toxicity, plus `winter` and `container` outdoors. Reminders and icons must be
+  derived from those enums. The v2 prose fields (`watering`, `light`, …) are
+  still populated but are display summaries only.
+- **`care` is `null` or complete** — never partially filled. One null check
+  covers the whole block; fall back to prose when it is null.
+- **`winter` and `container` are `null` unless the request said outdoor.**
+  A `null` `winter` means *unknown*, never "not hardy" — the server refuses to
+  guess a hardiness verdict.
+- **Hard constraints on suggest are enforced server-side**, so `candidates` may
+  contain fewer than 5 items or be empty. Render an empty state, not an error.
+- **The cadence guarantee holds on both surfaces:** exactly one of
+  `everyNDays`/`timesPerWeek` (and of `every_n_weeks`/`times_per_week`) is
+  non-null and in range. The occurrence generator can never receive a
+  zero-length step from this API. `winterFactor: 0` is the one special case —
+  it means *suspend watering*, not "every 0 days".
+
+Recommended chaining: when the user accepts a candidate from identify/suggest,
+pass that candidate's `care` block inside the `plant` object of the care-plan
+request. The prompt treats a supplied `care.watering` as authoritative, so the
+reminder the user was shown and the reminder they get stay identical.
+
+---
+
+## 6. Client implementation checklist
+
+**Networking**
+- [ ] Gateway prefix (`/plants`) as one build constant, per environment.
+- [ ] 60 s+ timeout for `/v2/ai/*`; shorter default elsewhere.
+- [ ] Uniform decoding of `{ "error": "..." }`, plus `used`/`limit` on 429.
+- [ ] Unknown JSON keys ignored on decode — the API adds fields additively.
+
+**Auth**
+- [ ] Cognito pool + client id per environment, `plantera-*` pool.
+- [ ] Tokens in Keychain / Keystore; access token on every request.
+- [ ] Refresh on 401 → retry once → fall back to re-login.
+- [ ] Device-side password-policy validation before sign-up.
+- [ ] `UserNotConfirmedException` routes to the confirmation screen.
+- [ ] All auth behind one `AuthService` interface, for the eventual `users-api` swap.
+- [ ] Handle `403 Not entitled` even though enforcement is currently off.
+
+**AI**
+- [ ] Collect `conditions` in onboarding; persist and attach to every AI call.
+- [ ] Icons and reminders derived from `care` enums only.
+- [ ] Null-safe rendering of `care`, `care.winter`, `care.container`.
+- [ ] Empty-candidate-list state for over-constrained suggest requests.
+- [ ] Quota exhaustion (429) surfaced as its own state.
+- [ ] `winterFactor === 0` suspends the reminder rather than scheduling it.
+
+---
+
+## 7. Known gaps and open questions
+
+1. **No OpenAPI/Swagger spec** for `plants`. These Markdown documents are the
+   contract. If you want codegen, one needs to be authored — worth raising.
+2. **`users-api` is built but not deployed** (§3.4). Confirm whether the mobile
+   release should ship against Cognito directly (assumed here) or wait, and how
+   the pool migration will be handled for existing users.
+3. **Entitlements are not enforced** yet (`ENFORCE_ENTITLEMENTS` unset). If the
+   product plan depends on gating, this needs a decision before launch.
+4. **No structured height/spread** on AI candidates — `heightRange` is still a
+   display string, so `constraints.maxHeightCm` is a soft preference, not a
+   filter. Deferred deliberately; see `AI_V3_DESIGN.md` §7.
+5. **No fertilizing spec** on candidates — fertilizing exists only in care-plan
+   reminders today.
+6. **CloudFront reaches the origin over plain HTTP** (no ALB/origin cert yet).
+   Fine behind CloudFront; never point a client at the origin IP directly.

@@ -15,10 +15,14 @@ served behind the shared nginx router under the `/plants/*` prefix.
 | AI (F1–F3) | `POST /v2/ai/identify`, `POST /v2/ai/suggest`, `POST /v2/ai/care-plan` |
 | AI (legacy) | `POST /v2/plants/:id/analyze`, `POST /v2/plants/:id/analysis/decision` |
 
-The AI client contract (request/response schemas, errors, limits) is
-documented in [`docs/AI_API.md`](./docs/AI_API.md) — that file is what gets
-handed to the mobile-app agent. Deployment runbook:
-[`../docs/PLANTS_AI_DEPLOY.md`](../docs/PLANTS_AI_DEPLOY.md).
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [`docs/MOBILE_HANDOFF.md`](./docs/MOBILE_HANDOFF.md) | **Start here for client work.** Connecting, Cognito auth + registration, core data contracts, AI summary, integration checklist. |
+| [`docs/AI_API.md`](./docs/AI_API.md) | Full AI client contract (v3): request/response schemas, structured care, errors, limits. |
+| [`docs/AI_V3_DESIGN.md`](./docs/AI_V3_DESIGN.md) | Design rationale behind the v3 AI schema, and deferred ideas. |
+| [`../docs/PLANTS_AI_DEPLOY.md`](../docs/PLANTS_AI_DEPLOY.md) | Deployment runbook. |
 
 ## AI architecture
 
@@ -28,11 +32,13 @@ handed to the mobile-app agent. Deployment runbook:
   `openai` (chat completions, vision via data-URL image parts, strict
   structured outputs) and `mock` (deterministic, network-free; default under
   `NODE_ENV=test`). Owns the post-processing the client must be able to rely
-  on: candidate score clamping/sorting and the **care-plan cadence clamp**
-  (`every_n_weeks >= 1`, `times_per_week` 1–7 — a zero step would freeze the
-  client's occurrence generator).
-- `src/llm/` — prompts, structured-output JSON schemas, and domain types
-  (field-for-field copies of the mobile app's models).
+  on: candidate score clamping/sorting, the **cadence clamps** (`every_n_weeks
+  >= 1`, `times_per_week` 1–7, `everyNDays` 1–60 — a zero step would freeze the
+  client's occurrence generator), the **v3 care repair** (outdoor-only blocks
+  nulled indoors, winter branch made mutually exclusive, ranges clamped) and
+  **hard-constraint filtering** for suggest.
+- `src/llm/` — prompts, structured-output JSON schemas, request validators, and
+  domain types (field-for-field copies of the mobile app's models).
 - `src/services/openAiSecret.ts` — resolves the OpenAI key from AWS Secrets
   Manager via the task role (10-min cache), falling back to env for local dev.
 
@@ -62,7 +68,7 @@ AI (`src/config/ai.ts`):
 ```bash
 npm ci
 npm run dev                                            # ts-node, port 3002
-npx jest tests/aiService.test.ts tests/ai-api.test.ts  # network/DB-free tests
+npx jest tests/ai-api.test.ts tests/aiService.test.ts tests/aiValidation.test.ts  # network/DB-free
 npm test                                               # full suite — needs DynamoDB Local:
                                                        #   docker run -p 8000:8000 amazon/dynamodb-local
 ```
