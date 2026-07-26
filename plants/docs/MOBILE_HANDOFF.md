@@ -86,14 +86,28 @@ no login endpoint — it only *verifies* tokens.
 
 The pool is `plantera-<environment>` (Terraform `name_prefix = "plantera"`),
 which is **separate** from the `common-users-<environment>` pool intended for
-the future shared users service. Point the mobile app at the `plantera-*` pool
-and get the two values from the backend team per environment:
+the future shared users service. Point the mobile app at the `plantera-*` pool.
 
-- `COGNITO_USER_POOL_ID`
-- `COGNITO_CLIENT_ID`
+Fetch the two values with the helper script rather than clicking through the
+AWS console (requires AWS credentials for the target account):
 
-The app client is created with `generate_secret = false`, i.e. a **public
-client** — correct for mobile, and no client secret to embed.
+```bash
+./scripts/deploy/get-cognito-params.sh                    # plants, dev
+ENVIRONMENT=prod ./scripts/deploy/get-cognito-params.sh
+./scripts/deploy/get-cognito-params.sh --env-file plants/.env   # write a local .env
+```
+
+It prints:
+
+```
+COGNITO_USER_POOL_ID=us-east-1_xxxxxxxxx
+COGNITO_CLIENT_ID=xxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+It reads Terraform outputs when state is reachable and otherwise discovers the
+pool by name via the AWS CLI. Neither value is a secret — the app client is
+created with `generate_secret = false`, i.e. a **public client**, which is
+correct for mobile and means there is no client secret to embed.
 
 ### 2.3 Pool configuration the client must match
 
