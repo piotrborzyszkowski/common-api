@@ -28,6 +28,29 @@ variable "cdn_subdomain" {
   default     = "api"
 }
 
+# ── Cognito email delivery (shared by every user pool) ───────────────────────
+# Empty = Cognito's built-in sender (no-reply@verificationemail.com, 50
+# emails/day per account). Set all three to send from your own SES-verified
+# domain. See docs/DEPLOY.md ("Cognito email delivery") for the prerequisites.
+
+variable "cognito_ses_source_arn" {
+  description = "ARN of a verified SES identity Cognito may send verification emails as. Empty = use Cognito's default sender."
+  type        = string
+  default     = ""
+}
+
+variable "cognito_from_email_address" {
+  description = "From header for Cognito emails, e.g. \"Plantera <no-reply@nobssoftware.eu>\". Required when cognito_ses_source_arn is set."
+  type        = string
+  default     = ""
+}
+
+variable "cognito_reply_to_email_address" {
+  description = "Optional Reply-To for Cognito emails (e.g. support@nobssoftware.eu)."
+  type        = string
+  default     = ""
+}
+
 variable "hosted_zone_id" {
   description = "Route 53 hosted zone ID (leave empty to create a new zone)"
   type        = string

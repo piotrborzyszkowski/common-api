@@ -65,15 +65,25 @@ module "baking_dynamodb" {
 module "plants_cognito" {
   source = "./modules/cognito"
 
-  environment = var.environment
-  name_prefix = "plantera"
+  environment  = var.environment
+  name_prefix  = "plantera"
+  display_name = "Plantera"
+
+  ses_source_arn         = var.cognito_ses_source_arn
+  from_email_address     = var.cognito_from_email_address
+  reply_to_email_address = var.cognito_reply_to_email_address
 }
 
 module "chores_cognito" {
   source = "./modules/cognito"
 
-  environment = var.environment
-  name_prefix = "chores"
+  environment  = var.environment
+  name_prefix  = "chores"
+  display_name = "Chores"
+
+  ses_source_arn         = var.cognito_ses_source_arn
+  from_email_address     = var.cognito_from_email_address
+  reply_to_email_address = var.cognito_reply_to_email_address
 }
 
 # Shared user directory for the common users API (users-api). New apps
@@ -84,6 +94,10 @@ module "common_users_cognito" {
 
   environment = var.environment
   name_prefix = "common-users"
+
+  ses_source_arn         = var.cognito_ses_source_arn
+  from_email_address     = var.cognito_from_email_address
+  reply_to_email_address = var.cognito_reply_to_email_address
 }
 
 module "ecs" {
