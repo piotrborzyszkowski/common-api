@@ -7,6 +7,7 @@ import {
   parseConditions,
   parseConstraints,
   parsePlacement,
+  parseProfileTarget,
   settingOf,
 } from '../src/llm/validation';
 
@@ -104,6 +105,49 @@ describe('parseConditions', () => {
     expect(parseConditions('indoor').ok).toBe(false);
     expect(parseConditions([]).ok).toBe(false);
   });
+
+  it('accepts the optional v4 soil and site fields', () => {
+    expect(
+      parseConditions({
+        setting: 'outdoor',
+        outdoor: {
+          climateZone: { system: 'RHS', zone: 'H4' },
+          windExposure: 'sheltered',
+          soilTexture: 'clay',
+          soilPh: 'acidic',
+          drainage: 'waterlogged',
+          floodsSeasonally: true,
+          coastal: true,
+        },
+      }).ok,
+    ).toBe(true);
+  });
+
+  it('accepts soilPh "unknown" — most users have not tested', () => {
+    expect(
+      parseConditions({
+        setting: 'outdoor',
+        outdoor: {
+          climateZone: { system: 'USDA', zone: '7b' },
+          windExposure: 'normal',
+          soilPh: 'unknown',
+        },
+      }).ok,
+    ).toBe(true);
+  });
+
+  it('rejects unknown soil texture, pH band and drainage values', () => {
+    const base = { climateZone: { system: 'USDA', zone: '7b' }, windExposure: 'normal' };
+    for (const bad of [
+      { ...base, soilTexture: 'silty' }, // deliberately not in the enum
+      { ...base, soilPh: 'basic' },
+      { ...base, drainage: 'perfect' },
+      { ...base, floodsSeasonally: 'yes' },
+      { ...base, coastal: 'no' },
+    ]) {
+      expect(parseConditions({ setting: 'outdoor', outdoor: bad }).ok).toBe(false);
+    }
+  });
 });
 
 describe('parsePlacement', () => {
@@ -189,9 +233,14 @@ describe('parseConstraints', () => {
     expect(
       parseConstraints({
         maxHeightCm: 120,
+        maxSpreadCm: 90,
         petSafeRequired: true,
+        childSafeRequired: true,
+        evergreenRequired: true,
+        excludeRunners: true,
         effort: 'low',
-        purpose: ['flowering', 'fragrant'],
+        purpose: ['flowering', 'fragrant', 'ground_cover'],
+        preferredPlantTypes: ['shrub', 'perennial'],
         mustSurviveWinterOutdoors: true,
         potOnly: false,
       }).ok,
@@ -200,10 +249,40 @@ describe('parseConstraints', () => {
 
   it('rejects wrong types and unknown enum members', () => {
     expect(parseConstraints({ petSafeRequired: 'yes' }).ok).toBe(false);
+    expect(parseConstraints({ childSafeRequired: 1 }).ok).toBe(false);
+    expect(parseConstraints({ evergreenRequired: 'true' }).ok).toBe(false);
     expect(parseConstraints({ maxHeightCm: 0 }).ok).toBe(false);
+    expect(parseConstraints({ maxSpreadCm: -1 }).ok).toBe(false);
     expect(parseConstraints({ effort: 'extreme' }).ok).toBe(false);
     expect(parseConstraints({ purpose: 'flowering' }).ok).toBe(false);
     expect(parseConstraints({ purpose: ['teleporting'] }).ok).toBe(false);
+    expect(parseConstraints({ preferredPlantTypes: ['triffid'] }).ok).toBe(false);
+  });
+});
+
+describe('parseProfileTarget', () => {
+  it('accepts a botanical name, a common name, or both', () => {
+    expect(parseProfileTarget({ botanicalName: 'Lavandula angustifolia' }).ok).toBe(true);
+    expect(parseProfileTarget({ commonName: 'English lavender' }).ok).toBe(true);
+    expect(
+      parseProfileTarget({
+        botanicalName: 'Lavandula angustifolia',
+        commonName: 'English lavender',
+        cultivar: "'Hidcote'",
+      }).ok,
+    ).toBe(true);
+  });
+
+  it('requires at least one name', () => {
+    const res = parseProfileTarget({});
+    expect(res.ok).toBe(false);
+    expect(res.ok === false && res.error).toContain('botanicalName');
+  });
+
+  it('rejects blank, non-string and over-long names', () => {
+    expect(parseProfileTarget({ botanicalName: '   ' }).ok).toBe(false);
+    expect(parseProfileTarget({ botanicalName: 42 }).ok).toBe(false);
+    expect(parseProfileTarget({ commonName: 'x'.repeat(201) }).ok).toBe(false);
   });
 });
 

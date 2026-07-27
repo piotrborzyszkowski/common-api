@@ -1,12 +1,17 @@
 /**
- * /v2/ai — AI endpoints (handoff functions F1–F3).
+ * /v2/ai — AI endpoints (contract v4).
  *
- *   POST /v2/ai/identify   — identify a plant the user HAS (photo/text/voice)
- *   POST /v2/ai/suggest    — recommend plants for an area ("want" mode)
- *   POST /v2/ai/care-plan  — generate a reminder schedule for one plant
+ *   POST /v2/ai/identify       — identify a plant the user HAS (photo/text/voice)
+ *   POST /v2/ai/suggest        — recommend plants for an area ("want" mode)
+ *   POST /v2/ai/plant-profile  — full care profile for one named plant
+ *   POST /v2/ai/care-plan      — generate a reminder schedule for one plant
  *
- * All endpoints sit behind Cognito auth and a shared per-user daily quota
- * (the cost-control gate for the most expensive feature in the product).
+ * All endpoints sit behind Cognito auth and a shared per-user daily quota (the
+ * cost-control gate for the most expensive feature in the product).
+ *
+ * Ordering inside each handler is deliberate: cheap validation → photo
+ * preprocessing → quota → model call. Nothing that can fail on the client's
+ * input is allowed to consume quota.
  *
  * Error envelope is always { "error": "<message>" }:
  *   400 validation · 401 auth (middleware) · 422 model refusal ·
@@ -20,12 +25,18 @@ import {
   AiRefusalError,
   AiUpstreamError,
   generateCarePlan,
+  getPlantProfile,
   identifyPlant,
   suggestPlantsForArea,
 } from '../../services/aiService';
 import { loadAiConfig } from '../../config/ai';
 import { logger } from '../../config/logger';
-import { parseConditions, parseConstraints, parsePlacement } from '../../llm/validation';
+import {
+  parseConditions,
+  parseConstraints,
+  parsePlacement,
+  parseProfileTarget,
+} from '../../llm/validation';
 import { downsizePhoto, ImageDecodeError, ProcessedPhoto } from '../../services/imageService';
 
 const router = Router();
@@ -62,10 +73,10 @@ function str(v: unknown): string | undefined {
 
 /**
  * Downsizes an optional photo before it reaches the model, so a 12 MP phone
- * upload doesn't get billed as one. Returns undefined when no photo was sent.
+ * upload isn't billed as one. Returns undefined when no photo was sent.
  *
- * Runs before the quota gate: an undecodable photo is a client error and must
- * not consume the user's daily allowance.
+ * Runs before the quota gate: an undecodable photo is a client error and must not
+ * consume the user's daily allowance.
  */
 async function processPhoto(
   photoBase64: string | undefined,
@@ -142,8 +153,6 @@ router.post('/identify', async (req: Request, res: Response) => {
         .json({ error: 'Provide at least one of photoBase64, textNote, voiceTranscript' });
     }
 
-    // Validated before the quota gate: a malformed body must cost neither
-    // quota nor an upstream call.
     const conditions = parseConditions(body.conditions);
     if (!conditions.ok) return res.status(400).json({ error: conditions.error });
 
@@ -188,8 +197,6 @@ router.post('/suggest', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'existingPlants must be an array of strings' });
     }
 
-    // Validated before the quota gate: a malformed body must cost neither
-    // quota nor an upstream call.
     const conditions = parseConditions(body.conditions);
     if (!conditions.ok) return res.status(400).json({ error: conditions.error });
 
@@ -221,6 +228,37 @@ router.post('/suggest', async (req: Request, res: Response) => {
     return res.status(200).json(result);
   } catch (err) {
     return handleAiError(res, err, 'suggest');
+  }
+});
+
+// ──────────────── F4 — POST /v2/ai/plant-profile ────────────────
+
+router.post('/plant-profile', async (req: Request, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const target = parseProfileTarget(body);
+    if (!target.ok) return res.status(400).json({ error: target.error });
+
+    const conditions = parseConditions(body.conditions);
+    if (!conditions.ok) return res.status(400).json({ error: conditions.error });
+
+    const placement = parsePlacement(body.placement, conditions.value?.setting);
+    if (!placement.ok) return res.status(400).json({ error: placement.error });
+
+    if (!(await checkQuota(req, res))) return;
+
+    const result = await getPlantProfile({
+      ...target.value,
+      conditions: conditions.value,
+      placement: placement.value,
+      climateContext: str(body.climateContext),
+      locale: str(body.locale) || 'en',
+    });
+
+    return res.status(200).json(result);
+  } catch (err) {
+    return handleAiError(res, err, 'plant-profile');
   }
 });
 

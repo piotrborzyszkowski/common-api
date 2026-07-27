@@ -1,8 +1,13 @@
 # AI v3 — Prompt & Schema Design (identify / suggest with local conditions)
 
-Status: **implemented**. The shipped client contract is
-[`AI_API.md`](./AI_API.md) — read that for integration; this document records the design
-rationale and the decisions taken along the way.
+Status: **superseded by [`AI_V4_DESIGN.md`](./AI_V4_DESIGN.md)** — kept for history.
+The shipped client contract is [`AI_API.md`](./AI_API.md) (now v4).
+
+v3 shipped and worked, but three problems showed up in real use: near-duplicate
+recommendations (three regional names for one succulent groundcover as three cards),
+`matchScore` meaning two different things across identify and suggest, and
+`heightRange` being prose so size could not be filtered. v4 fixes those with renames
+rather than additions. What follows is the v3 rationale as written at the time.
 
 This evolves the `/v2/ai/identify` and `/v2/ai/suggest` contracts
 (`plants/src/llm/{types,schemas,prompts,validation}.ts`,

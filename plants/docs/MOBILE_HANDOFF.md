@@ -4,14 +4,14 @@
 **Backend:** `plants-api` (this repo, `plants/`), Node + Express + DynamoDB,
 authenticated with AWS Cognito.
 **Scope:** everything the client needs to connect, register a user, sign in, and
-call the API — including the v3 AI contract.
+call the API — including the v4 AI contract.
 
 Companion documents:
 
 | Document | What it covers |
 |---|---|
-| [`AI_API.md`](./AI_API.md) | **Full AI contract.** Read it before implementing identify / suggest / care-plan. |
-| [`AI_V3_DESIGN.md`](./AI_V3_DESIGN.md) | Why the AI schema looks the way it does; deferred ideas. |
+| [`AI_API.md`](./AI_API.md) | **Full AI contract (v4).** Read it before implementing identify / suggest / plant-profile / care-plan. |
+| [`AI_V4_DESIGN.md`](./AI_V4_DESIGN.md) | Why the AI schema looks the way it does; rejected alternatives; deferred work. |
 | [`../../docs/USERS_API.md`](../../docs/USERS_API.md) | The future shared auth service (not deployed — see §3.5). |
 
 ---
@@ -355,55 +355,91 @@ against `/v2/ai/*` instead.
 
 ---
 
-## 5. AI endpoints (v3)
+## 5. AI endpoints (contract v4)
 
-Full contract in [`AI_API.md`](./AI_API.md). Summary:
+Full contract in [`AI_API.md`](./AI_API.md) — read it before implementing. Summary:
 
 | Endpoint | Purpose |
 |---|---|
 | `POST /v2/ai/identify` | Identify a plant the user **has** (photo / text / voice transcript) |
 | `POST /v2/ai/suggest` | Recommend plants for a spot the user **wants** to fill |
+| `POST /v2/ai/plant-profile` | **Full** care data for one chosen plant |
 | `POST /v2/ai/care-plan` | Turn one plant into a ready-to-insert reminder schedule |
 
-What matters most for the client:
+### The two-phase shape — plan your screens around this
 
-- **All three share one daily quota** (default 20 calls/user/day). `429` carries
-  `used` and `limit`. Validation errors (400) do not consume quota.
-- **Set the HTTP timeout to ≥ 60 s** and show progress; these calls can take
-  tens of seconds. Photos are raw base64 (no `data:` prefix) with a `mediaType`
-  from `image/jpeg|png|webp|gif`, capped at 10 MB.
-- **Downsize photos on device to ~2048 px on the long edge before uploading.**
-  The server downsizes to 2048 anyway (so correctness doesn't depend on you),
-  but a raw 4032x3024 phone photo is ~10 MB against ~1.2 MB at 2048 — that ~88%
-  is the user's upload time and mobile data, spent for nothing. Send JPEG.
-- A photo that doesn't decode returns `400 "Could not decode image: ..."` and
-  costs no quota — surface it as "try another photo", not a generic failure.
-- **Send `conditions` whenever you have it.** It is the single biggest quality
-  lever: indoor + humidity, or outdoor + climate zone + wind exposure. Without
-  it the model cannot judge winter hardiness, and the outdoor-only response
-  blocks come back `null`. Collect it once during onboarding.
-- **Read `care`, not the prose.** Every candidate carries a structured `care`
-  object — watering cadence, sun category, soil, humidity, temperature,
-  toxicity, plus `winter` and `container` outdoors. Reminders and icons must be
-  derived from those enums. The v2 prose fields (`watering`, `light`, …) are
-  still populated but are display summaries only.
-- **`care` is `null` or complete** — never partially filled. One null check
-  covers the whole block; fall back to prose when it is null.
-- **`winter` and `container` are `null` unless the request said outdoor.**
-  A `null` `winter` means *unknown*, never "not hardy" — the server refuses to
-  guess a hardiness verdict.
-- **Hard constraints on suggest are enforced server-side**, so `candidates` may
-  contain fewer than 5 items or be empty. Render an empty state, not an error.
+```
+identify / suggest  →  lean candidates  →  user taps one  →  plant-profile  →  full care
+                       (card + filters)                      (everything else)
+```
+
+List endpoints return only what a card draws and what a filter needs. Watering
+cadence, pruning, flowering, container sizing and common problems come from
+`plant-profile`, called for the one plant the user picked. So **do not expect
+`watering.everyNDays` in a list response** — the list has `wateringNeed`
+(`low|moderate|high`) for the icon, nothing more.
+
+**Cache profiles, not lists.** A profile depends only on
+*(plant, setting, climate zone)*, never on the user, so caching by
+`botanicalName + setting + zone` is correct and saves a lot of the shared daily
+quota. List results are per-request; don't cache them.
+
+### What matters most for the client
+
+- **All four endpoints share one daily quota** (default 20/user/day). `429` carries
+  `used` and `limit`. Validation errors (400) never consume quota.
+- **`outcome` is not an error.** `identify` can return `"uncertain"` or
+  `"no_plant_detected"`, and `suggest` can return `"no_matches"` — all with HTTP
+  **200**, an empty `candidates` array and a `guidance` string. Render an empty
+  state with that guidance, never a failure.
+- **Set the HTTP timeout to ≥ 60 s** and show progress. Photos are raw base64 (no
+  `data:` prefix) with a `mediaType` from `image/jpeg|png|webp|gif`, max 10 MB.
+- **Downsize photos on device to ~2048 px on the long edge.** The server downsizes
+  to 2048 anyway, but a raw 4032x3024 photo is ~10 MB against ~1.2 MB — that ~88%
+  is the user's upload time and mobile data. Send JPEG. A photo that doesn't decode
+  returns `400 "Could not decode image: ..."` and costs no quota.
+- **Send `conditions` whenever you have it** — still the single biggest quality
+  lever. Indoor + humidity, or outdoor + climate zone + wind (plus optional soil
+  texture, pH, drainage, seasonal flooding, coastal). Without it the model cannot
+  judge hardiness and `hardiness` comes back `null`. Collect it once in onboarding.
+- **Everything is structured now — the v3 prose fields are gone.** `headline` (one
+  line per card) and the profile's `summary` are the only free text. Icons, filters
+  and reminders all come from enums.
+- **Two score fields, one per endpoint.** `certainty` on identify
+  (`very_high|high|medium`), `match` on suggest (`excellent|good|fair`); the other
+  is always `null`. Bands are derived server-side from the score, so a label can
+  never contradict its number. Nothing below `medium` certainty is ever returned.
+- **`hardiness` is `null` unless outdoor AND perennial.** `null` means *unknown*,
+  never "not hardy" — the server refuses to guess a verdict that could kill a
+  plant. An annual has no hardiness by definition.
+- **`container` is present indoors too** — every houseplant is potted. Only
+  `frostProofPotNeeded` is outdoor-only.
+- **Duplicates are collapsed for you.** Regional synonyms arrive folded into
+  `identity.alsoKnownAs` on a single card ("Ice plant (also: Pigface, Noon
+  flower)"), and suggest is capped at one per genus and one per
+  family+form+stature group. Surface `alsoKnownAs` — it's how a user recognises a
+  plant they know by a local name.
+- **Hard constraints are enforced server-side**, so `candidates` may be shorter
+  than 5 or empty. An *unknown* value never causes a drop, so if you promise
+  "pet-safe" or "winter-hardy" on screen, check the field is non-null yourself.
 - **The cadence guarantee holds on both surfaces:** exactly one of
-  `everyNDays`/`timesPerWeek` (and of `every_n_weeks`/`times_per_week`) is
-  non-null and in range. The occurrence generator can never receive a
-  zero-length step from this API. `winterFactor: 0` is the one special case —
-  it means *suspend watering*, not "every 0 days".
+  `everyNDays`/`timesPerWeek` (and of `every_n_weeks`/`times_per_week`) is non-null
+  and in range, so the occurrence generator can never get a zero-length step.
+  `watering.winterFactor: 0` is the special case — it means *suspend the reminder*,
+  not "every 0 days".
+- **Two watering fields most clients miss:** `establishmentWeeks` (a newly planted
+  specimen needs a denser schedule for its first season) and
+  `rainfallSufficientWhenEstablished` (an established hardy shrub outdoors needs no
+  routine watering at all — don't schedule one).
 
-Recommended chaining: when the user accepts a candidate from identify/suggest,
-pass that candidate's `care` block inside the `plant` object of the care-plan
-request. The prompt treats a supplied `care.watering` as authoritative, so the
-reminder the user was shown and the reminder they get stay identical.
+### Recommended chaining
+
+Identify or suggest → user picks → `plant-profile` with that candidate's
+`identity.botanicalName` → `care-plan` with the **profile inside `plant`**. The
+care-plan prompt treats a supplied `watering` block as authoritative and reads
+`pruning.seasons`, `establishmentWeeks` and `hardiness` to place reminders in the
+right windows, so the reminder the user was shown and the reminder they get stay
+identical.
 
 ---
 
@@ -426,11 +462,20 @@ reminder the user was shown and the reminder they get stay identical.
 
 **AI**
 - [ ] Collect `conditions` in onboarding; persist and attach to every AI call.
-- [ ] Icons and reminders derived from `care` enums only.
-- [ ] Null-safe rendering of `care`, `care.winter`, `care.container`.
-- [ ] Empty-candidate-list state for over-constrained suggest requests.
+- [ ] Two-phase flow: list → `plant-profile` on tap, not a profile per card.
+- [ ] Profile cache keyed on `botanicalName + setting + zone`.
+- [ ] `outcome` handled as a 200 state: `uncertain` / `no_plant_detected` /
+      `no_matches` each render `guidance`, never an error toast.
+- [ ] Icons, filters and reminders derived from enums only — there is no prose left.
+- [ ] `certainty` vs `match` — read the one your endpoint populates.
+- [ ] Null-safe rendering of `hardiness`, `flowering`, `pruning`, `edible`,
+      `container.minPot`; `hardiness: null` means unknown, not "not hardy".
+- [ ] `identity.alsoKnownAs` surfaced, so local names are recognisable.
 - [ ] Quota exhaustion (429) surfaced as its own state.
-- [ ] `winterFactor === 0` suspends the reminder rather than scheduling it.
+- [ ] `watering.winterFactor === 0` suspends the reminder rather than scheduling it.
+- [ ] `establishmentWeeks` drives a denser first-season schedule.
+- [ ] `rainfallSufficientWhenEstablished` suppresses routine outdoor watering.
+- [ ] Re-check a hard promise ("pet-safe") client-side: unknown values are not filtered.
 
 ---
 
@@ -443,10 +488,14 @@ reminder the user was shown and the reminder they get stay identical.
    the pool migration will be handled for existing users.
 3. **Entitlements are not enforced** yet (`ENFORCE_ENTITLEMENTS` unset). If the
    product plan depends on gating, this needs a decision before launch.
-4. **No structured height/spread** on AI candidates — `heightRange` is still a
-   display string, so `constraints.maxHeightCm` is a soft preference, not a
-   filter. Deferred deliberately; see `AI_V3_DESIGN.md` §7.
-5. **No fertilizing spec** on candidates — fertilizing exists only in care-plan
-   reminders today.
-6. **CloudFront reaches the origin over plain HTTP** (no ALB/origin cert yet).
+4. **No server-side profile caching yet.** The endpoint is shaped for it and the
+   cache key is stable, but the store isn't built — so cache on device for now.
+   Highest-value backend follow-up; see `AI_V4_DESIGN.md` §4.
+5. **No fertilizing spec** on a profile — fertilizing exists only as a care-plan
+   reminder. Add it when reminders are generated straight from a profile.
+6. **AI results carry `botanicalName`, not a catalog `speciesId`**, but
+   `POST /v2/plants` validates `speciesId` against the catalog. "Add to plan" must
+   either omit it or resolve via `GET /v2/species?search=` — and the model's species
+   may not be in the catalog at all. Needs a product decision.
+7. **CloudFront reaches the origin over plain HTTP** (no ALB/origin cert yet).
    Fine behind CloudFront; never point a client at the origin IP directly.

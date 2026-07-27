@@ -1,7 +1,7 @@
 # plants-api
 
 Plantera backend: Areas, Plants, Species catalog, and the AI endpoints
-(identify / suggest / care-plan). Express + DynamoDB + Cognito JWT auth,
+(identify / suggest / plant-profile / care-plan). Express + DynamoDB + Cognito JWT auth,
 served behind the shared nginx router under the `/plants/*` prefix.
 
 ## Endpoints
@@ -12,7 +12,7 @@ served behind the shared nginx router under the `/plants/*` prefix.
 | Areas | `POST/GET /v2/areas`, `GET/PATCH /v2/areas/:id`, `POST /v2/areas/:id/archive` |
 | Plants | `POST/GET /v2/plants`, `GET/PATCH /v2/plants/:id`, `POST /v2/plants/:id/mark-planted` |
 | Species | `GET /v2/species`, `GET /v2/species/:id` (public catalog) |
-| AI (F1–F3) | `POST /v2/ai/identify`, `POST /v2/ai/suggest`, `POST /v2/ai/care-plan` |
+| AI (F1–F4) | `POST /v2/ai/identify`, `POST /v2/ai/suggest`, `POST /v2/ai/plant-profile`, `POST /v2/ai/care-plan` |
 | AI (legacy) | `POST /v2/plants/:id/analyze`, `POST /v2/plants/:id/analysis/decision` |
 
 ## Documentation
@@ -20,8 +20,9 @@ served behind the shared nginx router under the `/plants/*` prefix.
 | Document | Contents |
 |---|---|
 | [`docs/MOBILE_HANDOFF.md`](./docs/MOBILE_HANDOFF.md) | **Start here for client work.** Connecting, Cognito auth + registration, core data contracts, AI summary, integration checklist. |
-| [`docs/AI_API.md`](./docs/AI_API.md) | Full AI client contract (v3): request/response schemas, structured care, errors, limits. |
-| [`docs/AI_V3_DESIGN.md`](./docs/AI_V3_DESIGN.md) | Design rationale behind the v3 AI schema, and deferred ideas. |
+| [`docs/AI_API.md`](./docs/AI_API.md) | Full AI client contract (v4): endpoints, request/response schemas, server guarantees, v3 migration. |
+| [`docs/AI_V4_DESIGN.md`](./docs/AI_V4_DESIGN.md) | Design rationale behind the v4 schema, rejected alternatives, deferred work. |
+| [`docs/AI_V3_DESIGN.md`](./docs/AI_V3_DESIGN.md) | Superseded — kept for history. |
 | [`../docs/PLANTS_AI_DEPLOY.md`](../docs/PLANTS_AI_DEPLOY.md) | Deployment runbook. |
 
 ## AI architecture
@@ -31,12 +32,20 @@ served behind the shared nginx router under the `/plants/*` prefix.
 - `src/services/aiService.ts` — provider-agnostic gateway. Providers:
   `openai` (chat completions, vision via data-URL image parts, strict
   structured outputs) and `mock` (deterministic, network-free; default under
-  `NODE_ENV=test`). Owns the post-processing the client must be able to rely
-  on: candidate score clamping/sorting, the **cadence clamps** (`every_n_weeks
-  >= 1`, `times_per_week` 1–7, `everyNDays` 1–60 — a zero step would freeze the
-  client's occurrence generator), the **v3 care repair** (outdoor-only blocks
-  nulled indoors, winter branch made mutually exclusive, ranges clamped) and
-  **hard-constraint filtering** for suggest.
+  `NODE_ENV=test`). Detects `finish_reason === 'length'` and raises an explicit
+  truncation error — with strict outputs a truncated response is invalid JSON,
+  and this is the symptom to watch when the schema grows.
+- `src/services/aiNormalize.ts` — the **trust boundary**. Pure and
+  provider-free. Bands derived from scores (so a label can never contradict its
+  number), cadence clamps (`everyNDays` 1–60, `times_per_week` 1–7 — a zero step
+  would freeze the client's occurrence generator), conditional-block gating
+  (hardiness needs outdoor + perennial; indoor light needs indoor), branch repair
+  (cover vs. overwintering are mutually exclusive), hard-constraint filtering and
+  `outcome` derivation. Unrepairable values become `null` rather than a guess.
+- `src/llm/taxonomy.ts` — botanical-name normalisation and near-duplicate
+  collapsing (one per genus and per family+form+stature on suggest; species-only
+  on identify), which is what stops three regional names for one succulent
+  groundcover occupying three slots.
 - `src/llm/` — prompts, structured-output JSON schemas, request validators, and
   domain types (field-for-field copies of the mobile app's models).
 - `src/services/imageService.ts` — downsizes photos with `sharp` (EXIF
@@ -76,7 +85,7 @@ AI (`src/config/ai.ts`):
 ```bash
 npm ci
 npm run dev                                            # ts-node, port 3002
-npx jest tests/ai-api.test.ts tests/aiService.test.ts tests/aiValidation.test.ts  # network/DB-free
+npx jest --testPathIgnorePatterns=v2-api          # network/DB-free suites
 npm test                                               # full suite — needs DynamoDB Local:
                                                        #   docker run -p 8000:8000 amazon/dynamodb-local
 ```

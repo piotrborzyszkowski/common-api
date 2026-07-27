@@ -1,19 +1,18 @@
 /**
- * Request-body validation for the v3 AI inputs (conditions / placement /
- * constraints).
+ * Request-body validation for the AI inputs (conditions / placement /
+ * constraints / profile) — v4.
  *
  * These objects steer expensive model calls, so they are validated BEFORE the
  * quota gate and before any provider request: a malformed body must cost the
- * user neither quota nor latency. Every failure returns a human-readable
- * message that the route turns into the standard 400 envelope.
+ * user neither quota nor latency. Every failure names the offending path so the
+ * client can point at the right field.
  *
- * Style note: this is hand-rolled rather than zod/joi because the service has
- * no validation dependency and these are the only structured inputs in it.
+ * Hand-rolled rather than zod/joi because the service has no validation
+ * dependency and these are the only structured inputs in it.
  */
 import {
-  Compass,
-  HumidityReading,
   LocalConditions,
+  PlantProfileInput,
   SuggestConstraints,
   SuggestPlacement,
 } from './types';
@@ -30,6 +29,9 @@ const WIND: readonly string[] = ['sheltered', 'normal', 'windy'];
 const ZONE_SYSTEMS: readonly string[] = ['USDA', 'RHS', 'other'];
 const HEMISPHERES: readonly string[] = ['northern', 'southern'];
 const WINDOW_DISTANCES: readonly string[] = ['windowsill', 'within_1m', '1_to_3m', 'over_3m'];
+const SOIL_TEXTURES: readonly string[] = ['sandy', 'loam', 'clay', 'chalky', 'peaty'];
+const PH_BANDS_WITH_UNKNOWN: readonly string[] = ['acidic', 'neutral', 'alkaline', 'unknown'];
+const DRAINAGE: readonly string[] = ['free_draining', 'average', 'slow', 'waterlogged'];
 const EFFORTS: readonly string[] = ['low', 'medium', 'any'];
 const PURPOSES: readonly string[] = [
   'ornamental_foliage',
@@ -37,6 +39,23 @@ const PURPOSES: readonly string[] = [
   'edible',
   'fragrant',
   'screening',
+  'ground_cover',
+];
+const PLANT_TYPES: readonly string[] = [
+  'tree',
+  'conifer',
+  'shrub',
+  'climber',
+  'perennial',
+  'bulb',
+  'grass',
+  'fern',
+  'succulent',
+  'cactus',
+  'herb',
+  'vegetable',
+  'fruit',
+  'aquatic',
 ];
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -57,7 +76,7 @@ function checkEnum(
   return null;
 }
 
-/** Validates an optional finite number in [min, max]. Returns an error or null. */
+/** Validates an optional finite number in [min, max]. */
 function checkNumber(
   value: unknown,
   min: number,
@@ -77,12 +96,34 @@ function checkBoolean(value: unknown, path: string): string | null {
   return typeof value === 'boolean' ? null : `${path} must be a boolean`;
 }
 
+/** Validates an optional array whose entries are all in `allowed`. */
+function checkEnumArray(
+  value: unknown,
+  allowed: readonly string[],
+  path: string,
+): string | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value)) return `${path} must be an array`;
+  for (const entry of value) {
+    if (typeof entry !== 'string' || !allowed.includes(entry)) {
+      return `${path} entries must be one of: ${allowed.join(', ')}`;
+    }
+  }
+  return null;
+}
+
 /** { level, percent? } — shared by house humidity and the spot override. */
 function checkHumidity(value: unknown, path: string): string | null {
   if (!isPlainObject(value)) return `${path} must be an object`;
   const levelError = checkEnum(value.level, HUMIDITY_LEVELS, `${path}.level`, true);
   if (levelError) return levelError;
   return checkNumber(value.percent, 0, 100, `${path}.percent`, false);
+}
+
+/** Returns the first non-null error from a list of checks. */
+function firstError(checks: (string | null)[]): string | null {
+  for (const c of checks) if (c) return c;
+  return null;
 }
 
 // ──────────────────────────── conditions ────────────────────────────
@@ -95,17 +136,12 @@ export function parseConditions(raw: unknown): Parsed<LocalConditions> {
   if (settingError) return fail(settingError);
   const setting = raw.setting as 'indoor' | 'outdoor';
 
-  const hemisphereError = checkEnum(
-    raw.hemisphere,
-    HEMISPHERES,
-    'conditions.hemisphere',
-    false,
-  );
+  const hemisphereError = checkEnum(raw.hemisphere, HEMISPHERES, 'conditions.hemisphere', false);
   if (hemisphereError) return fail(hemisphereError);
 
-  // The two branches are mutually exclusive: sending the wrong one usually
-  // means the client's state is confused, and silently ignoring it would make
-  // the model reason about conditions the user never described.
+  // The branches are mutually exclusive: sending the wrong one usually means the
+  // client's state is confused, and silently ignoring it would make the model
+  // reason about conditions the user never described.
   if (setting === 'indoor') {
     if (raw.outdoor !== undefined) {
       return fail('conditions.outdoor must be omitted when setting is "indoor"');
@@ -122,26 +158,35 @@ export function parseConditions(raw: unknown): Parsed<LocalConditions> {
     if (!isPlainObject(raw.outdoor)) {
       return fail('conditions.outdoor is required when setting is "outdoor"');
     }
-    const { climateZone, windExposure } = raw.outdoor;
-    if (!isPlainObject(climateZone)) {
+    const o = raw.outdoor;
+
+    if (!isPlainObject(o.climateZone)) {
       return fail('conditions.outdoor.climateZone must be an object');
     }
     const systemError = checkEnum(
-      climateZone.system,
+      o.climateZone.system,
       ZONE_SYSTEMS,
       'conditions.outdoor.climateZone.system',
       true,
     );
     if (systemError) return fail(systemError);
     if (
-      typeof climateZone.zone !== 'string' ||
-      !climateZone.zone.trim() ||
-      climateZone.zone.length > 8
+      typeof o.climateZone.zone !== 'string' ||
+      !o.climateZone.zone.trim() ||
+      o.climateZone.zone.length > 8
     ) {
       return fail('conditions.outdoor.climateZone.zone must be a non-empty string (max 8 chars)');
     }
-    const windError = checkEnum(windExposure, WIND, 'conditions.outdoor.windExposure', true);
-    if (windError) return fail(windError);
+
+    const error = firstError([
+      checkEnum(o.windExposure, WIND, 'conditions.outdoor.windExposure', true),
+      checkEnum(o.soilTexture, SOIL_TEXTURES, 'conditions.outdoor.soilTexture', false),
+      checkEnum(o.soilPh, PH_BANDS_WITH_UNKNOWN, 'conditions.outdoor.soilPh', false),
+      checkEnum(o.drainage, DRAINAGE, 'conditions.outdoor.drainage', false),
+      checkBoolean(o.floodsSeasonally, 'conditions.outdoor.floodsSeasonally'),
+      checkBoolean(o.coastal, 'conditions.outdoor.coastal'),
+    ]);
+    if (error) return fail(error);
   }
 
   return ok(raw as unknown as LocalConditions);
@@ -179,12 +224,12 @@ export function parsePlacement(
   if (hasIndoor) {
     if (!isPlainObject(raw.indoor)) return fail('placement.indoor must be an object');
     const p = raw.indoor;
-    const errors = [
+    const error = firstError([
       checkEnum(p.windowDistance, WINDOW_DISTANCES, 'placement.indoor.windowDistance', true),
       checkNumber(p.directSunHours, 0, 24, 'placement.indoor.directSunHours', true),
       checkEnum(p.windowDirection, COMPASS, 'placement.indoor.windowDirection', false),
-    ].filter(Boolean);
-    if (errors.length) return fail(errors[0] as string);
+    ]);
+    if (error) return fail(error);
     if (p.humidityOverride !== undefined) {
       const e = checkHumidity(p.humidityOverride, 'placement.indoor.humidityOverride');
       if (e) return fail(e);
@@ -192,31 +237,35 @@ export function parsePlacement(
   } else {
     if (!isPlainObject(raw.outdoor)) return fail('placement.outdoor must be an object');
     const p = raw.outdoor;
-    const errors = [
+    const error = firstError([
       checkNumber(p.directSunHours, 0, 24, 'placement.outdoor.directSunHours', true),
       checkEnum(p.sunDirection, COMPASS, 'placement.outdoor.sunDirection', true),
       checkEnum(p.windOverride, WIND, 'placement.outdoor.windOverride', false),
-    ].filter(Boolean);
-    if (errors.length) return fail(errors[0] as string);
+      checkNumber(p.availableWidthCm, 1, 100_000, 'placement.outdoor.availableWidthCm', false),
+      checkNumber(p.availableHeightCm, 1, 100_000, 'placement.outdoor.availableHeightCm', false),
+    ]);
+    if (error) return fail(error);
+
     if (p.temperatureOffset !== undefined) {
       if (!isPlainObject(p.temperatureOffset)) {
         return fail('placement.outdoor.temperatureOffset must be an object');
       }
-      const dirError = checkEnum(
-        p.temperatureOffset.direction,
-        ['warmer', 'colder'],
-        'placement.outdoor.temperatureOffset.direction',
-        true,
-      );
-      if (dirError) return fail(dirError);
-      const cError = checkNumber(
-        p.temperatureOffset.approxC,
-        0,
-        30,
-        'placement.outdoor.temperatureOffset.approxC',
-        false,
-      );
-      if (cError) return fail(cError);
+      const offsetError = firstError([
+        checkEnum(
+          p.temperatureOffset.direction,
+          ['warmer', 'colder'],
+          'placement.outdoor.temperatureOffset.direction',
+          true,
+        ),
+        checkNumber(
+          p.temperatureOffset.approxC,
+          0,
+          30,
+          'placement.outdoor.temperatureOffset.approxC',
+          false,
+        ),
+      ]);
+      if (offsetError) return fail(offsetError);
     }
   }
 
@@ -229,28 +278,62 @@ export function parseConstraints(raw: unknown): Parsed<SuggestConstraints> {
   if (raw === undefined || raw === null) return ok<SuggestConstraints>();
   if (!isPlainObject(raw)) return fail('constraints must be an object');
 
-  const errors = [
-    checkNumber(raw.maxHeightCm, 1, 10_000, 'constraints.maxHeightCm', false),
+  const error = firstError([
+    checkNumber(raw.maxHeightCm, 1, 100_000, 'constraints.maxHeightCm', false),
+    checkNumber(raw.maxSpreadCm, 1, 100_000, 'constraints.maxSpreadCm', false),
     checkBoolean(raw.petSafeRequired, 'constraints.petSafeRequired'),
+    checkBoolean(raw.childSafeRequired, 'constraints.childSafeRequired'),
     checkBoolean(raw.mustSurviveWinterOutdoors, 'constraints.mustSurviveWinterOutdoors'),
     checkBoolean(raw.potOnly, 'constraints.potOnly'),
+    checkBoolean(raw.evergreenRequired, 'constraints.evergreenRequired'),
+    checkBoolean(raw.excludeRunners, 'constraints.excludeRunners'),
     checkEnum(raw.effort, EFFORTS, 'constraints.effort', false),
-  ].filter(Boolean);
-  if (errors.length) return fail(errors[0] as string);
-
-  if (raw.purpose !== undefined) {
-    if (!Array.isArray(raw.purpose)) return fail('constraints.purpose must be an array');
-    for (const p of raw.purpose) {
-      if (typeof p !== 'string' || !PURPOSES.includes(p)) {
-        return fail(`constraints.purpose entries must be one of: ${PURPOSES.join(', ')}`);
-      }
-    }
-  }
+    checkEnumArray(raw.purpose, PURPOSES, 'constraints.purpose'),
+    checkEnumArray(raw.preferredPlantTypes, PLANT_TYPES, 'constraints.preferredPlantTypes'),
+  ]);
+  if (error) return fail(error);
 
   return ok(raw as unknown as SuggestConstraints);
 }
 
-/** Re-exported for tests and for the placement branch inference. */
+// ──────────────────────────── plant profile ────────────────────────────
+
+/**
+ * The profile endpoint identifies its subject by name. Botanical name is
+ * strongly preferred because it is the cache key; a common name alone works but
+ * risks resolving to a different plant than the user picked.
+ */
+export function parseProfileTarget(
+  raw: Record<string, unknown>,
+): Parsed<Pick<PlantProfileInput, 'botanicalName' | 'commonName' | 'cultivar'>> {
+  const botanicalName = raw.botanicalName;
+  const commonName = raw.commonName;
+  const cultivar = raw.cultivar;
+
+  for (const [key, value] of [
+    ['botanicalName', botanicalName],
+    ['commonName', commonName],
+    ['cultivar', cultivar],
+  ] as const) {
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !value.trim()) {
+      return fail(`${key} must be a non-empty string`);
+    }
+    if (value.length > 200) return fail(`${key} must be at most 200 characters`);
+  }
+
+  if (!botanicalName && !commonName) {
+    return fail('Provide botanicalName (preferred) or commonName');
+  }
+
+  return ok({
+    botanicalName: botanicalName as string | undefined,
+    commonName: commonName as string | undefined,
+    cultivar: cultivar as string | undefined,
+  });
+}
+
+/** Resolves the effective setting from conditions, falling back to placement. */
 export function settingOf(
   conditions?: LocalConditions,
   placement?: SuggestPlacement,
@@ -260,5 +343,3 @@ export function settingOf(
   if (placement?.indoor) return 'indoor';
   return undefined;
 }
-
-export type { Compass, HumidityReading };

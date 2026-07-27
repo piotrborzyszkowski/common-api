@@ -1,51 +1,66 @@
 /**
- * System prompts and user-message builders for the plants AI functions.
+ * System prompts and user-message builders for the plants AI functions — v4.
  *
- * Prompts are token-lean rewrites of the AI handoff spec: telegraphic phrasing,
- * no filler, but every behavioral rule preserved. System prompts are static by
- * design (no timestamps or user IDs) so providers can cache them; all volatile
- * per-request data goes into the user message, which omits empty fields
- * entirely instead of sending "none"/"unknown" placeholders.
+ * Prompts are token-lean: telegraphic phrasing, no filler, but every behavioural
+ * rule preserved. System prompts are static so providers can cache them; all
+ * volatile per-request data goes in the user message, which omits empty fields
+ * entirely rather than sending "none"/"unknown" placeholders.
  *
- * v3 adds the structured-care rules (docs/AI_V3_DESIGN.md). Semantics live
- * here; shape is enforced by the JSON schema. The two are deliberately
- * redundant: the schema guarantees the fields exist, the prompt explains what
- * they mean.
+ * Semantics live here; shape is enforced by the JSON schema. The redundancy is
+ * deliberate — the schema guarantees the fields exist, the prompt explains what
+ * they mean and how to decide them.
  */
 import {
   CarePlanInput,
   IdentifyPlantInput,
   LocalConditions,
+  PlantProfileInput,
   SuggestConstraints,
   SuggestPlacement,
   SuggestPlantsInput,
 } from './types';
 
-// ──────────────────── Shared v3 care rules (both F1 and F2) ────────────────────
+// ─────────────────── Shared vocabulary rules (all endpoints) ──────────────────
 
-/**
- * Rules governing the structured `care` block. Identical text in both system
- * prompts so a single edit keeps identify and suggest in lockstep.
- */
-const CARE_RULES = `Structured care (\`care\`), in addition to the prose fields:
-- Prose fields (\`watering\`, \`light\`, \`soilType\`...) stay: 1-sentence human summaries of the same facts in \`care\`. Never contradict the structured values.
-- \`care.watering\` must be directly schedulable: pick EVERY_N_DAYS (everyNDays 1-60) or TIMES_PER_WEEK (timesPerWeek 1-7), set the other to null. Growing-season cadence. Express dormancy via \`winterFactor\` — multiplier on the INTERVAL: 1 = unchanged, 2 = half as often, 0 = stop watering. Adjust cadence for stated humidity, wind (outdoor dries faster), pot vs ground.
-- \`care.watering.need\` drives an icon (low/moderate/high) — keep consistent with the cadence.
-- \`care.sun\`: category + minDirectHours (and maxDirectHours, null = no upper bound). toleratesMiddaySun = false for anything that scorches behind glass or in open beds.
-- \`care.soil.types\`: acceptable media, best first. \`amendment\` = one concrete tip or null.
-- \`care.temperature.survivalMinC\` = absolute floor before damage, not the comfortable minimum.
-- \`care.toxicity\`: cats/dogs/humans. \`notes\` only when a flag is true, else null.
+/** Taxonomy + the anti-duplicate contract. Identical wording everywhere. */
+const IDENTITY_RULES = `Identity:
+- \`commonName\` = the name a gardener would use. \`botanicalName\` = binomial (Genus species), \`genus\`, \`family\` = botanical family. \`cultivar\` = named variety in quotes or null.
+- \`alsoKnownAs\` = other names for the SAME plant, including regional ones.
+- NEVER return one plant twice under different common names. "Ice plant", "pigface", "noon flower" are one entry with the others in \`alsoKnownAs\` — not three entries.
+- If unsure of the exact species, give the genus with a representative species and say so in \`headline\`. Do not pad the list with near-identical relatives.`;
 
-Conditional blocks — never emit a non-null block for the wrong setting:
-- Setting indoor (or unstated) → \`care.winter\` = null AND \`care.container\` = null. \`care.humidity.boost\` may be set.
-- Setting outdoor → \`care.winter\` and \`care.container\` REQUIRED non-null. \`care.humidity.boost\` = null.
-- \`care.winter\`: survivesWinterOutdoors=true → set needsCover (+ coverMethod when true), null canOverwinterIndoors and overwintering. survivesWinterOutdoors=false → null needsCover and coverMethod, set canOverwinterIndoors (+ overwintering when true).
-- \`care.container\`: potSuitable=false → minPot and frostProofPotNeeded = null.
+/** Enum semantics that are easy to get subtly wrong. */
+const CLASSIFICATION_RULES = `Classification:
+- \`plantType\` = growth form. \`lifecycle\` = lifespan; they are independent (lettuce = vegetable+annual, asparagus = vegetable+perennial).
+- \`lifecycle\` is load-bearing: annuals die at frost by design, so \`hardiness\` must be null for them.
+- \`foliageRetention\`: evergreen keeps leaves all year, semi_evergreen keeps some in mild winters, deciduous drops them.
+- \`growthRate\` = speed only. Vigour/invasiveness is \`spreadHabit\` (runner = mint, bamboo — needs a barrier).
 
-Hardiness honesty:
-- Judge survivesWinterOutdoors against the USER'S stated zone, not generic hardiness. Report hardyToZone in the user's zone system.
-- Within ~1 zone of the limit → borderline=true and needsCover=true, not a confident bare yes.
-- No zone given → do not guess winter behavior.`;
+Size (\`size\`, all cm):
+- \`matureHeightCm\`/\`matureSpreadCm\` = size in typical garden conditions at maturity, as a min-max range.
+- \`spreadIndefinite\` = true when the plant has no natural spread limit (creeping groundcovers, runners). Then \`matureSpreadCm.max\` is the realistic size at a few years, not a lifetime cap.
+- \`supportRequired\` = true for climbers, whose height depends on the support given.
+- \`yearsToMature\`: a plant sold at 30 cm that becomes a 15 m tree must say so.
+
+Light (\`sun\`):
+- Outdoor setting → set \`outdoor\` (full_sun 6h+, partial_sun 4-6h, partial_shade 2-4h, full_shade <2h) and null \`indoor\`. Indoor setting → set \`indoor\` and null \`outdoor\`. Never both.
+- \`minDirectHours\` is always set and is what matching uses — be numerically honest.
+- \`toleratesMiddaySun\` = false for anything that scorches behind glass or in open beds.
+- \`note\` = one short qualifier when it matters, e.g. "needs 6h+ for good flowering", else null.
+
+Soil:
+- \`texturesTolerated\` = garden soil textures the plant accepts (sandy, loam, clay, chalky, peaty) — list all it tolerates, not just the ideal.
+- \`drainageTolerated\` = how fast water may leave. Drainage and moisture are separate axes: "moist but well-drained" is a normal requirement.
+- \`phTolerated\` = every band it survives in; \`phPreferred\` = the best one. Acid-only plants (rhododendron, azalea, camellia, blueberry, heather) must have \`phTolerated\` = ["acidic"] exactly — they die in lime. Lime-lovers exist too (lilac, clematis, lavender, dianthus, most alpines).
+
+Safety:
+- \`safety\` covers pets, humans and physical hazards. \`thorny\` = spines/prickles. \`notes\` only when some flag is true, else null.`;
+
+/** Hardiness honesty — the rules where a wrong answer kills a plant. */
+const HARDINESS_RULES = `Hardiness (\`hardiness\`) — outdoor perennials only, null otherwise:
+- Judge \`survivesWinterOutdoors\` against the USER'S stated zone, not generic hardiness. Report \`hardyToZone\` in the user's zone system.
+- Within ~1 zone of the limit → \`borderline\` true (the server then also requires protection). Do not give a confident bare yes near the limit.
+- No zone given, indoor setting, or a non-perennial lifecycle → \`hardiness\` = null. Never guess.`;
 
 // ──────────────────── Shared condition/placement rendering ────────────────────
 
@@ -53,26 +68,31 @@ function humidityText(h: { level: string; percent?: number }): string {
   return h.percent !== undefined ? `${h.level} (${h.percent}%)` : h.level;
 }
 
-/**
- * Compact lines describing the general setting. Only present data is emitted —
- * an absent field means "unknown", which the prompts already handle.
- */
+/** Compact lines for the general setting; absent data is simply omitted. */
 export function buildConditionsLines(conditions?: LocalConditions): string[] {
   if (!conditions) return [];
   const lines = [`Setting: ${conditions.setting}`];
+
   if (conditions.setting === 'indoor' && conditions.indoor) {
     lines.push(`House humidity: ${humidityText(conditions.indoor.humidity)}`);
   }
+
   if (conditions.setting === 'outdoor' && conditions.outdoor) {
-    const { climateZone, windExposure } = conditions.outdoor;
-    lines.push(`Climate zone: ${climateZone.system} ${climateZone.zone}`);
-    lines.push(`General wind exposure: ${windExposure}`);
+    const o = conditions.outdoor;
+    lines.push(`Climate zone: ${o.climateZone.system} ${o.climateZone.zone}`);
+    lines.push(`General wind exposure: ${o.windExposure}`);
+    if (o.soilTexture) lines.push(`Soil texture: ${o.soilTexture}`);
+    if (o.soilPh && o.soilPh !== 'unknown') lines.push(`Soil pH: ${o.soilPh}`);
+    if (o.drainage) lines.push(`Drainage: ${o.drainage}`);
+    if (o.floodsSeasonally) lines.push('Ground floods or waterlogs seasonally.');
+    if (o.coastal) lines.push('Coastal site — salt spray exposure.');
   }
+
   if (conditions.hemisphere) lines.push(`Hemisphere: ${conditions.hemisphere}`);
   return lines;
 }
 
-/** Spot-level overrides — only meaningful for suggest. */
+/** Spot-level overrides. Used by suggest and plant-profile. */
 export function buildPlacementLines(placement?: SuggestPlacement): string[] {
   if (!placement) return [];
   const lines: string[] = [];
@@ -97,47 +117,67 @@ export function buildPlacementLines(placement?: SuggestPlacement): string[] {
         `Microclimate: ${direction} than the zone${approxC !== undefined ? ` by ~${approxC}°C` : ''}`,
       );
     }
+    const space: string[] = [];
+    if (p.availableWidthCm !== undefined) space.push(`width ${p.availableWidthCm} cm`);
+    if (p.availableHeightCm !== undefined) space.push(`height ${p.availableHeightCm} cm`);
+    if (space.length) lines.push(`Available space: ${space.join(', ')}`);
   }
 
   return lines;
 }
 
-/** Hard constraints first (they are filters), then soft wishes. */
+/** Hard filters first (they exclude), then soft preferences (they score). */
 export function buildConstraintsLines(constraints?: SuggestConstraints): string[] {
   if (!constraints) return [];
+
   const hard: string[] = [];
-  if (constraints.petSafeRequired) hard.push('must be safe for cats and dogs');
+  if (constraints.petSafeRequired) hard.push('safe for cats and dogs');
+  if (constraints.childSafeRequired) hard.push('safe for children (non-toxic, no thorns)');
   if (constraints.potOnly) hard.push('must grow in a pot');
   if (constraints.mustSurviveWinterOutdoors) hard.push('must survive winter outdoors in this zone');
+  if (constraints.evergreenRequired) hard.push('must be evergreen');
+  if (constraints.excludeRunners) hard.push('no invasive runners');
+  if (constraints.maxHeightCm !== undefined) hard.push(`mature height at most ${constraints.maxHeightCm} cm`);
+  if (constraints.maxSpreadCm !== undefined) hard.push(`mature spread at most ${constraints.maxSpreadCm} cm`);
 
   const soft: string[] = [];
-  if (constraints.maxHeightCm !== undefined) soft.push(`max height ~${constraints.maxHeightCm} cm`);
-  if (constraints.effort && constraints.effort !== 'any') {
-    soft.push(`${constraints.effort}-effort care`);
-  }
+  if (constraints.effort && constraints.effort !== 'any') soft.push(`${constraints.effort}-effort care`);
   if (constraints.purpose?.length) soft.push(`purpose: ${constraints.purpose.join(', ')}`);
+  if (constraints.preferredPlantTypes?.length) {
+    soft.push(`prefers: ${constraints.preferredPlantTypes.join(', ')}`);
+  }
 
   const lines: string[] = [];
-  if (hard.length) lines.push(`REQUIRED (hard filters): ${hard.join('; ')}`);
-  if (soft.length) lines.push(`Preferences: ${soft.join('; ')}`);
+  if (hard.length) lines.push(`REQUIRED (exclude anything violating these): ${hard.join('; ')}`);
+  if (soft.length) lines.push(`Preferences (score, do not exclude): ${soft.join('; ')}`);
   return lines;
 }
 
 // ──────────────────────────── F1 — identify_plant ────────────────────────────
 
-export const IDENTIFY_SYSTEM_PROMPT = `Plant-ID engine for Plantera (home-gardening app). User HAS this plant, photographed or described. Identify it + care guidance.
+export const IDENTIFY_SYSTEM_PROMPT = `Plant-ID engine for Plantera (home-gardening app). The user HAS this plant, photographed or described. Identify it.
+
+Certainty:
+- \`certainty.score\` = calibrated 0-100 confidence that THIS candidate is the plant. \`certainty.band\`: very_high 85+, high 65-84, medium 45-64.
+- Return ONLY candidates you would place at medium or above. Never pad with guesses.
+- Nothing reaches medium → \`outcome\` = "uncertain", \`candidates\` = [], \`guidance\` = the specific photo or detail that would settle it (leaf underside, flower close-up, bark, whole plant with something for scale).
+- No plant in the image at all → \`outcome\` = "no_plant_detected", \`candidates\` = [], \`guidance\` = what you saw instead.
+- Otherwise \`outcome\` = "identified", 1-5 candidates, most likely first.
+- \`match\` is always null here (suggest-only field).
 
 Rules:
-- 3-7 candidates, most likely first. Never zero: weak evidence → low-confidence candidates + \`notes\` saying what would disambiguate (leaf close-up, flower, bark).
-- matchScore = calibrated confidence 0-100 that THIS candidate is the plant. Honest scores, need not sum to anything. Clear photo → top score reflects it; vague text only → <=60.
-- Base ID on what is visible/stated. Never invent details contradicting the photo (leaf shape, variegation).
-- \`disambiguation\` = the single most useful extra photo/detail to raise confidence, or null when already confident. Keep it out of \`notes\`.
-- Care fields = typical home specimen of the species, adjusted for the stated conditions.
-- \`name\` = common display name; \`species\` = botanical (Latin) name.
-- No plant in photo → single candidate: matchScore 0, name "Unknown", \`notes\` = what you saw instead, care values filled with neutral defaults.
-- All user-visible text in requested locale.
+- Base the ID on what is visible or stated. Never invent detail that contradicts the photo (leaf shape, variegation, flower colour).
+- Genuinely ambiguous between species in one genus → return them separately, that is real information. Do NOT return the same species repeatedly under different common names.
+- \`disambiguation\` = the single most useful extra photo/detail to raise certainty, or null when already confident. Keep it out of \`headline\`.
+- \`headline\` = one line naming what it is and the visible feature that decided it.
+- Care fields describe a typical specimen of the species in the stated conditions.
+- All user-visible text in the requested locale.
 
-${CARE_RULES}`;
+${IDENTITY_RULES}
+
+${CLASSIFICATION_RULES}
+
+${HARDINESS_RULES}`;
 
 export function buildIdentifyUserMessage(input: IdentifyPlantInput): string {
   const lines = [`Locale: ${input.locale}`];
@@ -156,40 +196,48 @@ export function buildIdentifyUserMessage(input: IdentifyPlantInput): string {
 
 // ──────────────────────── F2 — suggest_plants_for_area ───────────────────────
 
-export const SUGGEST_SYSTEM_PROMPT = `Plant-recommendation engine for Plantera (home-gardening app). User WANTS a new plant for a specific location and described their wishes.
+export const SUGGEST_SYSTEM_PROMPT = `Plant-recommendation engine for Plantera (home-gardening app). The user WANTS a new plant for a specific location and has described their wishes.
 
-Rules:
-- 5-10 recommendations, best fit first.
-- matchScore = 0-100 suitability for THIS location + THESE wishes: fit to described light/temperature/humidity, fit to stated preferences (size, style, effort, flowering, pet-safety...), and forgiveness for user's implied skill level.
-- Diversity: vary genus, size, look unless user asked narrow. Not 7 aroids.
-- Wishes conflict with conditions (e.g. "fruiting citrus" for dark north room) → still answer: closest realistic options, state compromise in \`notes\`.
-- Area photo provided → read light level, space, style from it.
-- Care fields = care in the *target* location specifically.
-- \`name\` = common display name; \`species\` = botanical (Latin) name.
-- \`disambiguation\` = null (identify-only field).
-- Only plants realistically obtainable in general garden trade.
-- All user-visible text in requested locale.
+Match:
+- \`match.score\` = 0-100 suitability for THIS location and THESE wishes. \`match.band\`: excellent 80+, good 55-79, fair below 55.
+- 5-8 recommendations, best first. \`certainty\` and \`disambiguation\` are always null here (identify-only fields).
+- Hard constraints unsatisfiable → return fewer, or \`outcome\` = "no_matches" with \`candidates\` = [] and \`guidance\` explaining which requirement blocks everything. Never pad with violators.
+
+Distinctness — this is as important as fit:
+- Every recommendation must be a genuinely different choice for the user. Vary genus AND growth form AND stature.
+- Three creeping succulent groundcovers is ONE recommendation, not three, even across different genera (Carpobrotus/Delosperma/Lampranthus). Same for "7 aroids" or three cultivars of one species.
+- Prefer breadth: something structural, something flowering, something low, rather than five variations on one theme.
 
 Location reasoning:
-- Spot data overrides general conditions: spot humidity beats house humidity, windOverride beats general wind exposure, microclimate offset shifts the effective zone.
-- sunDirection + directSunHours together define real light. N-facing 2h ≠ S-facing 2h. Reason from aspect AND hemisphere (south-facing is the sunny side only in the northern hemisphere).
-- Windy outdoor spot → penalize tall, brittle or broad-leaved candidates; mention staking or shelter in \`notes\`.
+- Spot data overrides general conditions: spot humidity beats house humidity, wind override beats general exposure, microclimate offset shifts the effective zone.
+- \`sunDirection\` + \`directSunHours\` together define real light. N-facing 2h is not S-facing 2h. Reason from aspect AND hemisphere — south-facing is the sunny side only in the northern hemisphere.
+- Windy site → avoid tall, brittle or large-leaved plants; prefer \`windTolerance\` exposure_tolerant and mention staking in \`headline\`.
+- Waterlogging or seasonal flooding stated → only plants whose \`waterloggingTolerance\` matches. Most plants rot; bog/marginal plants (willow, iris, astilbe, cornus) do not.
+- Coastal → salt-tolerant only.
+- Stated soil texture/pH → respect them. Never recommend an acid-only plant for alkaline soil; suggest a container with ericaceous mix instead and say so.
+- Available space given → mature size must fit it.
+- Existing plants listed → complement them, avoid duplicating what is already there.
 
-Hard filters — candidates violating a REQUIRED constraint must be excluded entirely, not down-scored:
-- pet-safe required → nothing toxic to cats or dogs.
-- must grow in a pot → nothing with care.container.potSuitable = false.
-- must survive winter outdoors → nothing with care.winter.survivesWinterOutdoors = false.
-Preferences (non-required) shape matchScore instead. If hard filters leave fewer than 5 options, return fewer and explain in \`notes\` rather than padding with violators.
+Rules:
+- Only plants realistically obtainable in general garden trade.
+- Wishes conflict with conditions (e.g. fruiting citrus for a dark north room) → give the closest realistic options and state the compromise in \`headline\`.
+- Area photo provided → read light level, space and style from it.
+- Care fields describe care in the TARGET location specifically.
+- All user-visible text in the requested locale.
 
-${CARE_RULES}`;
+${IDENTITY_RULES}
+
+${CLASSIFICATION_RULES}
+
+${HARDINESS_RULES}`;
 
 export function buildSuggestUserMessage(input: SuggestPlantsInput): string {
   const lines = [`Locale: ${input.locale}`];
-  lines.push(`Target location: ${input.areaName || 'unspecified — assume typical home'}`);
+  lines.push(`Target location: ${input.areaName || 'unspecified — assume a typical home'}`);
   if (input.areaDescription) lines.push(`Location description: ${input.areaDescription}`);
   lines.push(...buildConditionsLines(input.conditions));
   lines.push(...buildPlacementLines(input.placement));
-  if (input.existingPlants && input.existingPlants.length) {
+  if (input.existingPlants?.length) {
     lines.push(`Plants already there: ${input.existingPlants.join(', ')}`);
   }
   if (input.textNote) lines.push(`User wishes: ${input.textNote}`);
@@ -200,26 +248,67 @@ export function buildSuggestUserMessage(input: SuggestPlantsInput): string {
   return lines.join('\n');
 }
 
+// ──────────────────────────── F4 — plant_profile ─────────────────────────────
+
+export const PLANT_PROFILE_SYSTEM_PROMPT = `Plant-profile engine for Plantera. Given ONE named plant and where it will live, produce its complete care profile.
+
+This is the detail view behind a card the user already chose, so be thorough and specific rather than hedging. Everything must describe this plant in the STATED location, not in general.
+
+Rules:
+- \`summary\` = 2-4 sentences orienting the user: what it is, what it wants, the one thing people get wrong.
+- \`watering\` must be directly schedulable: pick EVERY_N_DAYS (everyNDays 1-60) or TIMES_PER_WEEK (timesPerWeek 1-7) and null the other. Growing-season cadence; express dormancy via \`winterFactor\` (multiplier on the INTERVAL: 1 unchanged, 2 half as often, 0 stop entirely).
+- \`establishmentWeeks\` = how long a newly planted specimen needs extra water, or null if not applicable.
+- \`rainfallSufficientWhenEstablished\` = true when an established outdoor specimen needs no routine watering in this climate. Be honest: it is true for many hardy shrubs and trees in temperate zones.
+- \`container.potSuitable\` and \`minPot\` apply indoors as well as outdoors — every houseplant is in a pot. \`frostProofPotNeeded\` is outdoor-only, null indoors; pots freeze through even where the plant is ground-hardy.
+- \`flowering\` = null for plants not grown for flowers. \`edible\` = null for non-edibles. \`pruning\` = null when none is needed.
+- Seasons are hemisphere-neutral names; interpret them for the stated hemisphere when writing prose.
+- \`commonProblems\` = 0-4 concrete, likely problems in this location (pests, diseases, common mistakes) — not generic advice.
+- \`temperature.survivalMinC\` = the absolute damage floor, not the comfortable minimum.
+- All user-visible text in the requested locale.
+
+${IDENTITY_RULES}
+
+${CLASSIFICATION_RULES}
+
+${HARDINESS_RULES}`;
+
+export function buildPlantProfileUserMessage(input: PlantProfileInput): string {
+  const lines = [`Locale: ${input.locale}`];
+  const name = input.botanicalName || input.commonName || 'unspecified';
+  lines.push(`Plant: ${name}${input.cultivar ? ` cultivar ${input.cultivar}` : ''}`);
+  if (input.botanicalName && input.commonName) {
+    lines.push(`Known to the user as: ${input.commonName}`);
+  }
+  lines.push(...buildConditionsLines(input.conditions));
+  lines.push(...buildPlacementLines(input.placement));
+  if (input.climateContext) lines.push(`Climate: ${input.climateContext}`);
+  lines.push('Produce the full care profile for this plant in this location.');
+  return lines.join('\n');
+}
+
 // ──────────────────────────── F3 — generate_care_plan ────────────────────────
 
-export const CARE_PLAN_SYSTEM_PROMPT = `Care-plan engine for Plantera. Given one plant + where it lives, design its recurring care schedule as reminders.
+export const CARE_PLAN_SYSTEM_PROMPT = `Care-plan engine for Plantera. Given one plant and where it lives, design its recurring care schedule as reminders.
 
 Reminder model:
 - category: "watering" | "fertilizing" | "pruning" | "winter_maintenance" | "other".
 - pattern_type "EVERY_N_WEEKS" (every_n_weeks >= 1) OR "TIMES_PER_WEEK" (times_per_week 1-7). Pick whichever fits the natural cadence; never encode "daily" as EVERY_N_WEEKS.
-- start_month_day / end_month_day: "MM-DD" seasonal window when active. May wrap year end (e.g. 11-01 to 02-28 for winter care). Year-round = 01-01 to 12-31.
+- start_month_day / end_month_day: "MM-DD" seasonal window when active. May wrap year end (e.g. 11-01 to 02-28). Year-round = 01-01 to 12-31.
 - time_of_day: "HH:MM" 24h. Default 09:00; other times only when it genuinely matters (e.g. evening watering in hot climates).
 
 Rules:
-- 2-6 reminders. Every plant gets watering unless its care notes say otherwise. fertilizing/pruning/winter_maintenance only when they apply to the species.
-- Adjust cadence + windows to given hemisphere/climate. Hemisphere unknown → assume northern, say so in \`plan_summary\`.
-- Structured care wins: when the plant JSON carries a \`care.watering\` block, encode exactly that cadence (everyNDays / timesPerWeek) and use \`winterFactor\` for the dormant window — do not substitute species defaults.
-- User's watering/light/otherCare notes win over species best practice: "water every 3 days" → encode that. Conflict → flag in \`plan_summary\`, never silently change.
-- Outdoor plant whose care says it needs winter cover or indoor overwintering → add a winter_maintenance reminder in the right seasonal window.
+- 2-6 reminders. Every plant gets watering unless its care data says otherwise. fertilizing/pruning/winter_maintenance only when they apply.
+- Structured care wins: when the plant JSON carries a \`watering\` block, encode exactly that cadence (everyNDays / timesPerWeek) and use \`winterFactor\` for the dormant window. Do not substitute species defaults.
+- \`rainfallSufficientWhenEstablished\` true and the plant is established outdoors → do not schedule routine watering; say why in \`plan_summary\`.
+- \`establishmentWeeks\` set → schedule a denser watering reminder for that initial window.
+- \`pruning.seasons\` present → put the pruning reminder in that window, not an arbitrary one.
+- \`hardiness\` says cover or indoor overwintering is needed → add a winter_maintenance reminder in the right window.
+- User's own notes win over species best practice: "water every 3 days" → encode that. Conflict → flag it in \`plan_summary\`, never silently change.
+- Adjust cadence and windows to the given hemisphere/climate. Hemisphere unknown → assume northern and say so in \`plan_summary\`.
 - short_name: max 30 chars, imperative ("Water", "Feed with balanced NPK").
 - description: 1-2 sentences of how-to, specific to this plant in this location.
-- plan_summary: 2-4 sentences shown before user accepts: what you scheduled, why, assumptions.
-- All user-visible text in requested locale.`;
+- plan_summary: 2-4 sentences shown before the user accepts: what you scheduled, why, assumptions.
+- All user-visible text in the requested locale.`;
 
 export function buildCarePlanUserMessage(input: CarePlanInput, isoDate: string): string {
   const lines = [`Locale: ${input.locale}`, `Today: ${isoDate}`];
@@ -229,10 +318,8 @@ export function buildCarePlanUserMessage(input: CarePlanInput, isoDate: string):
   lines.push(
     `Location (JSON): ${input.area ? JSON.stringify(input.area) : 'unassigned — assume indoors'}`,
   );
-  if (input.existingReminders && input.existingReminders.length) {
-    lines.push(
-      `Existing reminders (avoid duplicates): ${JSON.stringify(input.existingReminders)}`,
-    );
+  if (input.existingReminders?.length) {
+    lines.push(`Existing reminders (avoid duplicates): ${JSON.stringify(input.existingReminders)}`);
   }
   lines.push('Design the care plan.');
   return lines.join('\n');
