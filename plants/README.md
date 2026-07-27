@@ -39,6 +39,12 @@ served behind the shared nginx router under the `/plants/*` prefix.
   **hard-constraint filtering** for suggest.
 - `src/llm/` — prompts, structured-output JSON schemas, request validators, and
   domain types (field-for-field copies of the mobile app's models).
+- `src/services/imageService.ts` — downsizes photos with `sharp` (EXIF
+  orientation applied, aspect preserved, never upscaled, re-encoded as JPEG)
+  before they reach the model. Runs in the route *before* the quota gate, so an
+  undecodable photo costs a 400 rather than a daily call. A 4032x3024 phone
+  photo drops ~88% in bytes at the default 2048 edge, which is the main
+  per-call cost lever since vision models bill by image tiles.
 - `src/services/openAiSecret.ts` — resolves the OpenAI key from AWS Secrets
   Manager via the task role (10-min cache), falling back to env for local dev.
 
@@ -61,6 +67,8 @@ AI (`src/config/ai.ts`):
 | `PLANTS_AI_TIMEOUT_MS` | `90000` | upstream request timeout |
 | `PLANTS_AI_DAILY_LIMIT` | `20` | shared per-user daily quota for /v2/ai |
 | `PLANTS_AI_MAX_PHOTO_B64_BYTES` | 10 MB | max accepted photo payload |
+| `PLANTS_AI_MAX_IMAGE_EDGE` | `2048` | photos are downsized to fit this box before the model call (clamped 256–4096) |
+| `PLANTS_AI_IMAGE_QUALITY` | `80` | JPEG quality when re-encoding a downsized photo (clamped 40–100) |
 | `AI_ANALYSIS_DAILY_LIMIT` | `10` | legacy analyze-flow quota |
 
 ## Development

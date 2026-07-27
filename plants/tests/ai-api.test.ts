@@ -33,6 +33,7 @@ jest.mock('../src/services/dynamoService', () => ({
   checkAndIncrementQuota: jest.fn(async () => ({ allowed: true, used: 1, limit: 20 })),
 }));
 
+import sharp from 'sharp';
 import app from '../src/app';
 import * as dynamo from '../src/services/dynamoService';
 import { resetAiConfig } from '../src/config/ai';
@@ -40,6 +41,22 @@ import { resetAiService, setMockAiScript } from '../src/services/aiService';
 
 const TOKEN = 'valid-token-user-1';
 const quotaMock = dynamo.checkAndIncrementQuota as jest.Mock;
+
+/**
+ * A real JPEG — photos now go through sharp before reaching the model, so a
+ * placeholder base64 string would (correctly) be rejected as undecodable.
+ * Kept small so it stays under the 1 KB cap this suite configures.
+ */
+let realJpegBase64: string;
+
+beforeAll(async () => {
+  const buf = await sharp({
+    create: { width: 16, height: 16, channels: 3, background: '#2e7d32' },
+  })
+    .jpeg({ quality: 60 })
+    .toBuffer();
+  realJpegBase64 = buf.toString('base64');
+});
 
 beforeEach(() => {
   resetAiConfig();
@@ -129,9 +146,19 @@ describe('POST /v2/ai/identify (F1)', () => {
     const res = await request(app)
       .post('/v2/ai/identify')
       .set('Authorization', `Bearer ${TOKEN}`)
-      .send({ photoBase64: 'aGVsbG8=', mediaType: 'image/jpeg' });
+      .send({ photoBase64: realJpegBase64, mediaType: 'image/jpeg' });
     expect(res.status).toBe(200);
     expect(res.body.candidates.length).toBeGreaterThan(0);
+  });
+
+  it('rejects an undecodable photo with 400, without consuming quota', async () => {
+    const res = await request(app)
+      .post('/v2/ai/identify')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ photoBase64: 'aGVsbG8=', mediaType: 'image/jpeg' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('Could not decode image');
+    expect(quotaMock).not.toHaveBeenCalled();
   });
 
   it('maps a model refusal to 422 with the standard envelope', async () => {
@@ -403,6 +430,32 @@ describe('/v2/ai v3 local conditions', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.candidates.map((c: { name: string }) => c.name)).toEqual(['Candidate']);
+  });
+
+  it('downsizes an oversized photo instead of rejecting it', async () => {
+    // Bigger than the configured 2048 cap in both dimensions. The size cap for
+    // this suite is 1 KB of base64, so raise it for this one request.
+    process.env.PLANTS_AI_MAX_PHOTO_B64_BYTES = String(20 * 1024 * 1024);
+    resetAiConfig();
+    try {
+      const big = (
+        await sharp({
+          create: { width: 3000, height: 2250, channels: 3, background: '#2e7d32' },
+        })
+          .jpeg({ quality: 80 })
+          .toBuffer()
+      ).toString('base64');
+
+      const res = await request(app)
+        .post('/v2/ai/identify')
+        .set('Authorization', `Bearer ${TOKEN}`)
+        .send({ photoBase64: big, mediaType: 'image/png' });
+
+      expect(res.status).toBe(200);
+    } finally {
+      process.env.PLANTS_AI_MAX_PHOTO_B64_BYTES = '1024';
+      resetAiConfig();
+    }
   });
 
   it('rejects malformed constraints', async () => {

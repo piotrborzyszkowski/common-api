@@ -26,6 +26,7 @@ import {
 import { loadAiConfig } from '../../config/ai';
 import { logger } from '../../config/logger';
 import { parseConditions, parseConstraints, parsePlacement } from '../../llm/validation';
+import { downsizePhoto, ImageDecodeError, ProcessedPhoto } from '../../services/imageService';
 
 const router = Router();
 router.use(cognitoAuthMiddleware);
@@ -60,6 +61,32 @@ function str(v: unknown): string | undefined {
 }
 
 /**
+ * Downsizes an optional photo before it reaches the model, so a 12 MP phone
+ * upload doesn't get billed as one. Returns undefined when no photo was sent.
+ *
+ * Runs before the quota gate: an undecodable photo is a client error and must
+ * not consume the user's daily allowance.
+ */
+async function processPhoto(
+  photoBase64: string | undefined,
+  endpoint: string,
+): Promise<ProcessedPhoto | undefined> {
+  if (!photoBase64) return undefined;
+
+  const cfg = loadAiConfig();
+  const processed = await downsizePhoto(photoBase64, cfg.maxImageEdge, cfg.imageQuality);
+  logger.info('AI photo downsized', {
+    endpoint,
+    maxEdge: cfg.maxImageEdge,
+    width: processed.width,
+    height: processed.height,
+    originalBytes: processed.originalBytes,
+    processedBytes: processed.processedBytes,
+  });
+  return processed;
+}
+
+/**
  * Shared quota gate. Returns true when the request may proceed; otherwise the
  * 429 response has already been written.
  */
@@ -81,6 +108,10 @@ async function checkQuota(req: Request, res: Response): Promise<boolean> {
 }
 
 function handleAiError(res: Response, err: unknown, endpoint: string): Response {
+  // A photo we cannot decode is the client's problem, not an upstream failure.
+  if (err instanceof ImageDecodeError) {
+    return res.status(400).json({ error: err.message });
+  }
   if (err instanceof AiRefusalError) {
     return res.status(422).json({ error: 'The AI could not process this request' });
   }
@@ -116,11 +147,13 @@ router.post('/identify', async (req: Request, res: Response) => {
     const conditions = parseConditions(body.conditions);
     if (!conditions.ok) return res.status(400).json({ error: conditions.error });
 
+    const photo = await processPhoto(photoBase64, 'identify');
+
     if (!(await checkQuota(req, res))) return;
 
     const result = await identifyPlant({
-      photoBase64,
-      mediaType: str(body.mediaType),
+      photoBase64: photo?.base64,
+      mediaType: photo?.mediaType,
       textNote,
       voiceTranscript,
       areaName: str(body.areaName),
@@ -166,11 +199,13 @@ router.post('/suggest', async (req: Request, res: Response) => {
     const constraints = parseConstraints(body.constraints);
     if (!constraints.ok) return res.status(400).json({ error: constraints.error });
 
+    const photo = await processPhoto(str(body.photoBase64), 'suggest');
+
     if (!(await checkQuota(req, res))) return;
 
     const result = await suggestPlantsForArea({
-      photoBase64: str(body.photoBase64),
-      mediaType: str(body.mediaType),
+      photoBase64: photo?.base64,
+      mediaType: photo?.mediaType,
       areaName: str(body.areaName),
       areaDescription: str(body.areaDescription),
       existingPlants: body.existingPlants as string[] | undefined,

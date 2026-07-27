@@ -372,6 +372,12 @@ What matters most for the client:
 - **Set the HTTP timeout to ≥ 60 s** and show progress; these calls can take
   tens of seconds. Photos are raw base64 (no `data:` prefix) with a `mediaType`
   from `image/jpeg|png|webp|gif`, capped at 10 MB.
+- **Downsize photos on device to ~2048 px on the long edge before uploading.**
+  The server downsizes to 2048 anyway (so correctness doesn't depend on you),
+  but a raw 4032x3024 phone photo is ~10 MB against ~1.2 MB at 2048 — that ~88%
+  is the user's upload time and mobile data, spent for nothing. Send JPEG.
+- A photo that doesn't decode returns `400 "Could not decode image: ..."` and
+  costs no quota — surface it as "try another photo", not a generic failure.
 - **Send `conditions` whenever you have it.** It is the single biggest quality
   lever: indoor + humidity, or outdoor + climate zone + wind exposure. Without
   it the model cannot judge winter hardiness, and the outdoor-only response

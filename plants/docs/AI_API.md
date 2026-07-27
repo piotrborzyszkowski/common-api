@@ -76,7 +76,16 @@ Missing/invalid token → `401 { "error": "..." }`.
   `data:` prefix) together with `mediaType`. Constraints:
   - `mediaType` whitelist: `image/jpeg`, `image/png`, `image/webp`, `image/gif`;
   - `photoBase64` max length **10 MB** (400 above that);
-  - request body limit **15 MB** (413 above that).
+  - request body limit **15 MB** (413 above that);
+  - the photo must actually decode as an image — corrupt or truncated data gets
+    `400 { "error": "Could not decode image: ..." }` and does **not** consume quota.
+- **Photos are downsized server-side** to fit a 2048x2048 box (aspect ratio
+  preserved, never upscaled, EXIF orientation applied, re-encoded as JPEG)
+  before reaching the model. You do not need to resize to exact dimensions, and
+  `mediaType` may be any whitelisted type regardless of what the server re-encodes
+  to. **You should still downsize on device** — a 4032x3024 photo loses ~88% of
+  its bytes at 2048, and that saving is the user's upload time and mobile data.
+  Sending ~2048px already-JPEG images is the sweet spot.
 - **Voice notes:** the API takes **transcripts only** (`voiceTranscript`
   string). Transcribe on device before calling.
 - **Quota:** all three endpoints share one per-user **daily quota**
