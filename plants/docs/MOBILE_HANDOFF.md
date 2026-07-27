@@ -12,7 +12,7 @@ Companion documents:
 |---|---|
 | [`AI_API.md`](./AI_API.md) | **Full AI contract.** Read it before implementing identify / suggest / care-plan. |
 | [`AI_V3_DESIGN.md`](./AI_V3_DESIGN.md) | Why the AI schema looks the way it does; deferred ideas. |
-| [`../../docs/USERS_API.md`](../../docs/USERS_API.md) | The future shared auth service (not deployed — see §3.4). |
+| [`../../docs/USERS_API.md`](../../docs/USERS_API.md) | The future shared auth service (not deployed — see §3.5). |
 
 ---
 
@@ -165,12 +165,56 @@ Signing in before confirming fails with `UserNotConfirmedException` — route
 that error straight back to the confirmation screen rather than showing a
 generic failure, and offer "resend code" there.
 
-### 3.2 Password reset
+### 3.2 Unconfirmed accounts are a dead end — this flow is mandatory
+
+If a user registers and never enters the code, **every** other route out is
+closed to them:
+
+| Attempt | Cognito result |
+|---|---|
+| Log in | `UserNotConfirmedException` |
+| Register again | `UsernameExistsException` |
+| Reset password | `InvalidParameterException` — *"no registered/verified email"* |
+
+Password reset **cannot** rescue this state, and no backend change can make it:
+the reset code has nowhere to go, because `email_verified` is still false. The
+only real recovery is `ResendConfirmationCode` → `ConfirmSignUp`.
+
+So the client must implement this loop, or users will get permanently locked out
+of accounts they just created:
+
+1. Login returns `UserNotConfirmedException` → navigate to the confirmation
+   screen, pre-filled with that email (do not show a generic "login failed").
+2. That screen always offers **Resend code**, calling `ResendConfirmationCode`.
+3. On successful `ConfirmSignUp`, log the user straight in with the credentials
+   they already entered — don't send them back to a login form.
+
+Also worth handling: if the app abandons registration *before* the confirm
+screen (backgrounded, crash, user quits), the account still exists server-side.
+Treat "register returned `UsernameExistsException`" as a possible unconfirmed
+account and offer the same confirm/resend path rather than only saying
+"account already exists — sign in".
+
+For accounts already wedged (dev churn, or a user who hit this before the flow
+existed), use the admin escape hatch:
+
+```bash
+./scripts/deploy/fix-unconfirmed-user.sh someone@example.com --status
+./scripts/deploy/fix-unconfirmed-user.sh someone@example.com            # confirm + verify email
+./scripts/deploy/fix-unconfirmed-user.sh someone@example.com --resend   # just re-send the code
+./scripts/deploy/fix-unconfirmed-user.sh someone@example.com --delete   # start over
+```
+
+The default `confirm` action also sets `email_verified=true`. That matters:
+`admin-confirm-sign-up` on its own leaves the email unverified, which keeps
+password reset broken for that account forever.
+
+### 3.3 Password reset
 
 `ForgotPassword` (email) → user receives a code → `ConfirmForgotPassword`
 (email + code + new password). Same password policy applies.
 
-### 3.3 Error mapping
+### 3.4 Error mapping
 
 Handle at minimum:
 
@@ -183,7 +227,7 @@ Handle at minimum:
 | `NotAuthorizedException` | Wrong credentials, or expired refresh token | "Check email and password" / force re-login |
 | `LimitExceededException` / `TooManyRequestsException` | Throttled | Back off, ask to retry shortly |
 
-### 3.4 Important: the shared users-api is not live
+### 3.5 Important: the shared users-api is not live
 
 A `users/` service exists in this repo that wraps all of the above behind a
 clean REST API (`POST /v1/auth/register`, `/confirm`, `/login`, `/refresh`,
@@ -388,7 +432,7 @@ reminder the user was shown and the reminder they get stay identical.
 
 1. **No OpenAPI/Swagger spec** for `plants`. These Markdown documents are the
    contract. If you want codegen, one needs to be authored — worth raising.
-2. **`users-api` is built but not deployed** (§3.4). Confirm whether the mobile
+2. **`users-api` is built but not deployed** (§3.5). Confirm whether the mobile
    release should ship against Cognito directly (assumed here) or wait, and how
    the pool migration will be handled for existing users.
 3. **Entitlements are not enforced** yet (`ENFORCE_ENTITLEMENTS` unset). If the
