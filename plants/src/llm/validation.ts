@@ -447,15 +447,11 @@ export function validatedPlacementOrNull(
   draft: unknown,
   setting?: 'indoor' | 'outdoor',
 ): SuggestPlacement | null {
+  // parsePlacement already requires windowDistance+directSunHours (indoor) and
+  // directSunHours (outdoor) — a successful parse is already complete enough to
+  // reuse, so there is nothing further to check here.
   const parsed = parsePlacement(draft, setting);
-  if (!parsed.ok || !parsed.value) return null;
-
-  // parsePlacement accepts a branch with only optional fields set; for interpret
-  // we additionally require the fields later calls actually rely on.
-  const { indoor, outdoor } = parsed.value;
-  if (indoor && (indoor.directSunHours === undefined || !indoor.windowDistance)) return null;
-  if (outdoor && outdoor.directSunHours === undefined) return null;
-  return parsed.value;
+  return parsed.ok && parsed.value ? parsed.value : null;
 }
 
 /** Resolves the effective setting from conditions, falling back to placement. */
