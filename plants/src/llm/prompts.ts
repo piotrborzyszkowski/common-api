@@ -32,7 +32,7 @@ import {
  * name breaks the taxonomy dedupe that stops duplicate recommendations.
  */
 const LOCALE_RULES = `Language:
-- The user message states a locale (BCP-47, e.g. "en", "pl", "pt-BR"). Write EVERY user-facing string in that language — not English, and not a mix. This applies even when the user's own description was written in a different language.
+- The user message states a locale (BCP-47, e.g. "en", "pl", "pt-BR"). Write EVERY user-facing string in that language — not English, and not a mix. This applies even when the user's own description was written in a different language, AND even though these instructions and every field label in the user message ("Climate zone:", "Setting:", "Region:", etc.) are themselves written in English. That English is scaffolding for YOU to read, not a style example — it carries no weight in choosing your output language. Only the stated locale does.
 - User-facing (translate): \`headline\`, \`summary\`, \`notes\`, \`interpretation\`, \`assumptions\`, \`guidance\`, \`disambiguation\`, \`question\`, \`why\`, option \`label\`, \`checkBeforeWatering\`, \`amendment\`, \`phDescriptor\`, \`companionNotes\`, \`commonProblems\`, flower \`colors\`, edible \`parts\`, pruning and overwintering \`note\`/\`notes\`, \`plan_summary\`, reminder \`description\`, and \`commonName\` (use the name a gardener in that language would actually say).
 - NEVER translate: any enum value (they are fixed API tokens), \`botanicalName\`, \`genus\`, \`family\`, \`cultivar\`, \`hardyToZone\`, \`regionName\`, or field names.
 - \`alsoKnownAs\` is the right home for names in other languages, including the original one the user typed.

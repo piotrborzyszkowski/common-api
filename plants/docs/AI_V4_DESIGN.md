@@ -354,6 +354,39 @@ context is saturated with another language. Treat a recurrence as a real signal
 to escalate (larger model, an explicit two-pass translate-check, or refusing to
 embed raw client text at all) rather than assuming the prompt is now bulletproof.
 
+### 2.17 The bigger structural risk: this file's own English, present on every call
+
+§2.16 is about client data occasionally being in a third language. There is a
+more pervasive version of the same risk that has nothing to do with what the
+client sends: every system prompt here is authored in English, and
+`buildConditionsLines`/`buildPlacementLines`/`buildConstraintsLines` — shared by
+all five endpoints — inject plain-English label lines into *every* user message
+regardless of locale ("Climate zone: USDA 6b", "Setting: outdoor",
+"Region: Kaszuby", "REQUIRED (exclude anything violating these): ..."). A request
+for `locale: "pl"` is therefore never English-content-free: the instructions are
+English, the scaffolding around the data is English, and (correctly, by design)
+`botanicalName`/`genus`/`family`/enum values stay English in both directions.
+Asking for Polish output means asking the model to swim against a lot of English
+in its own context window on every single call, not only on the ones where a
+client happens to have stored foreign-language data.
+
+Writing "write in the requested locale" is necessary but, per §2.16, not
+sufficient once there is enough competing English text — and this time the
+competing text is not an edge case, it is the prompt's baseline shape.
+`LOCALE_RULES` now says so explicitly: the instructions and every field label are
+"scaffolding for you to read, not a style example — it carries no weight in
+choosing your output language." This is deliberately broader than the §2.16 data
+quarantine line, because it needed to cover the prompt's own authorship, not just
+client-supplied JSON.
+
+**This has not been verified against a live model call** — this environment has
+no OpenAI access, so every claim about actual model behavior in this section is
+reasoned from the code (what text is actually in the prompt) rather than
+observed. Treat non-English locales, especially ones under-represented in typical
+training data, as the highest-risk path to test first before shipping this more
+broadly, and watch specifically for output that stays in English despite a
+non-English `locale` — the mirror image of the two leaks already seen.
+
 ---
 
 ## 3. Fields added because they would otherwise force a migration
