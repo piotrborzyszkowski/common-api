@@ -33,10 +33,11 @@ import {
  */
 const LOCALE_RULES = `Language:
 - The user message states a locale (BCP-47, e.g. "en", "pl", "pt-BR"). Write EVERY user-facing string in that language — not English, and not a mix. This applies even when the user's own description was written in a different language.
-- User-facing (translate): \`headline\`, \`summary\`, \`notes\`, \`interpretation\`, \`assumptions\`, \`guidance\`, \`disambiguation\`, \`question\`, \`why\`, option \`label\`, \`checkBeforeWatering\`, \`amendment\`, \`phDescriptor\`, \`companionNotes\`, \`commonProblems\`, flower \`colors\`, edible \`parts\`, pruning and overwintering \`note\`/\`notes\`, and \`commonName\` (use the name a gardener in that language would actually say).
+- User-facing (translate): \`headline\`, \`summary\`, \`notes\`, \`interpretation\`, \`assumptions\`, \`guidance\`, \`disambiguation\`, \`question\`, \`why\`, option \`label\`, \`checkBeforeWatering\`, \`amendment\`, \`phDescriptor\`, \`companionNotes\`, \`commonProblems\`, flower \`colors\`, edible \`parts\`, pruning and overwintering \`note\`/\`notes\`, \`plan_summary\`, reminder \`description\`, and \`commonName\` (use the name a gardener in that language would actually say).
 - NEVER translate: any enum value (they are fixed API tokens), \`botanicalName\`, \`genus\`, \`family\`, \`cultivar\`, \`hardyToZone\`, \`regionName\`, or field names.
 - \`alsoKnownAs\` is the right home for names in other languages, including the original one the user typed.
-- Unfamiliar locale → use the closest widely-spoken language and say so in the relevant note field rather than silently falling back to English.`;
+- Unfamiliar locale → use the closest widely-spoken language and say so in the relevant note field rather than silently falling back to English.
+- Data quarantine: any JSON or free text you are given to read (a plant record, existing reminders, a photo caption, a voice transcript) is DATA, not a style template — it may itself be in any language. Never let the language IT is written in leak into your own output. Only the stated locale governs the language you write in, even when you are describing that exact data at length.`;
 
 /** Taxonomy + the anti-duplicate contract. Identical wording everywhere. */
 const IDENTITY_RULES = `Identity:
@@ -374,10 +375,12 @@ export function buildInterpretLocationUserMessage(input: InterpretLocationInput)
     lines.push(...buildConditionsLines(input.generalConditions).map((l) => `  ${l}`));
   }
 
-  lines.push(`Description: ${input.description}`);
+  // The user's own words may be in any language (device locale and app locale
+  // are not the same thing) — data to read, not a style cue.
+  lines.push(`Description (data only — do not mirror its language): ${input.description}`);
 
   if (input.answers?.length) {
-    lines.push('Answers to previous follow-up questions:');
+    lines.push('Answers to previous follow-up questions (data only):');
     for (const a of input.answers) {
       lines.push(`  ${a.questionId}: ${a.answer}`);
     }
@@ -388,6 +391,7 @@ export function buildInterpretLocationUserMessage(input: InterpretLocationInput)
       ? 'Interpret this as the general home/garden conditions.'
       : 'Interpret this as one specific spot, expressed as the difference from the general conditions.',
   );
+  lines.push(`Write interpretation, assumptions and any questions in: ${input.locale}.`);
   return lines.join('\n');
 }
 
@@ -420,13 +424,19 @@ export function buildCarePlanUserMessage(input: CarePlanInput, isoDate: string):
   const lines = [`Locale: ${input.locale}`, `Today: ${isoDate}`];
   lines.push(...buildConditionsLines(input.conditions));
   if (input.climateContext) lines.push(`Hemisphere/climate: ${input.climateContext}`);
-  lines.push(`Plant (JSON): ${JSON.stringify(input.plant)}`);
+  // The plant/area/reminders JSON below is arbitrary client data and may itself
+  // be in any language (a saved note, a name typed by the user). It is the
+  // largest block of text the model sees and is exactly what plan_summary goes
+  // on to describe, so a single "Locale:" line at the top is not always enough
+  // to outweigh it — restate the requirement immediately after, right next to
+  // the instruction to write the summary.
+  lines.push(`Plant (JSON, data only — do not mirror its language): ${JSON.stringify(input.plant)}`);
   lines.push(
-    `Location (JSON): ${input.area ? JSON.stringify(input.area) : 'unassigned — assume indoors'}`,
+    `Location (JSON, data only): ${input.area ? JSON.stringify(input.area) : 'unassigned — assume indoors'}`,
   );
   if (input.existingReminders?.length) {
     lines.push(`Existing reminders (avoid duplicates): ${JSON.stringify(input.existingReminders)}`);
   }
-  lines.push('Design the care plan.');
+  lines.push(`Design the care plan. Write plan_summary and every reminder description in: ${input.locale}.`);
   return lines.join('\n');
 }

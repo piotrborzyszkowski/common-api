@@ -316,6 +316,44 @@ justifies. Deduplication against `alsoKnownAs` still compares the raw
 lowercased value, so "Ice Plant" and "ice plant" from the model correctly collapse
 into one entry before the display casing is applied.
 
+### 2.16 A second, distinct locale leak: large embedded client data outweighs the rule
+
+§2.14 fixed one leak (a short field drifting into the wrong language) by moving
+`LOCALE_RULES` to the front of the system prompt. A second, structurally different
+leak then showed up: a **`generate_care_plan` response came back entirely in
+Spanish** — not one stray field, the whole `plan_summary` — with `locale: "en"`
+correctly set.
+
+The mechanism is different enough to need its own fix. `buildCarePlanUserMessage`
+embeds the client's `plant` object verbatim via `JSON.stringify` — potentially a
+large blob, and one that routinely contains free text the user typed earlier (a
+saved name, a note) which may itself be in another language. `plan_summary` is
+then asked to describe *that exact object* at length. A single "Locale: en" line
+placed once, however early, is competing with a large block of same-context
+foreign-language text that the response is directly about — front-loading the
+rule doesn't fix a signal-strength problem, only a primacy problem.
+
+Two changes, layered:
+
+- **Data quarantine, stated once in `LOCALE_RULES`:** "any JSON or free text you
+  are given to read... is DATA, not a style template... never let the language IT
+  is written in leak into your own output." This names the failure mode
+  explicitly rather than trusting the general translate/don't-translate rule to
+  cover it by implication.
+- **Sandwiching the locale requirement around the embedded blob** in the two
+  builders that pass through large amounts of client-supplied free text
+  (`buildCarePlanUserMessage`, `buildInterpretLocationUserMessage`): the JSON/text
+  itself is now labelled inline (`"data only — do not mirror its language"`), and
+  the locale is restated a second time immediately after it, right next to the
+  instruction that triggers the prose generation it governs. `identify`/`suggest`/
+  `plant-profile` don't embed comparable client free text and were left as-is.
+
+Same caveat as §2.14: this raises the odds, it doesn't guarantee them. Nothing
+server-side can force a model's per-token language choice when the immediate
+context is saturated with another language. Treat a recurrence as a real signal
+to escalate (larger model, an explicit two-pass translate-check, or refusing to
+embed raw client text at all) rather than assuming the prompt is now bulletproof.
+
 ---
 
 ## 3. Fields added because they would otherwise force a migration
