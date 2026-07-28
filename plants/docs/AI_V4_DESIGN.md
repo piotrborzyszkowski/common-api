@@ -284,6 +284,38 @@ since it is synthesized without a model call. Rather than pretend otherwise, eve
 question carries **`localized: boolean`** so a client knows exactly when to
 substitute its own copy, keyed on `targetField`.
 
+**Position in the prompt matters, not just wording.** `LOCALE_RULES` originally sat
+near the *end* of every system prompt, after all the field-specific instructions
+that generate the content it governs — the weakest position for an instruction to
+hold, since the model has already "decided" most of the response by the time it
+reads it. Observed in production: a candidate's `disambiguation` field came back
+in Spanish while every other field on the same response — including `headline`
+right next to it — was correctly in English, with `locale: "en"` explicitly
+requested. It moved to be the first block after the one-line role description in
+every prompt (primacy over recency, since there is nothing to put after it without
+duplicating text). This is a mitigation, not a proof: nothing server-side can
+force a model's per-token language choice, so treat an occasional stray field as
+a residual risk rather than a solved one, and watch for it in a real feedback
+channel rather than only trusting this fix.
+
+### 2.15 Display names are sentence-cased server-side
+
+The model was asked for `commonName` but not told a casing convention, so it
+returned whatever it felt like — usually all-lowercase ("ice plant"), sometimes
+Title Case, inconsistently. Consistent with every other display value in this
+layer, this is now enforced rather than requested: `commonName` and each
+`alsoKnownAs` entry are sentence-cased in `aiNormalize.ts` regardless of what the
+model returned, and the prompt asks for it too as a first-pass nudge.
+
+Sentence case ("English lavender"), not Title Case ("English Lavender"), matching
+the convention already established in the mock fixtures. Title Case was rejected
+because it mishandles names with lowercase particles ("Lily of the valley" would
+become "Lily Of The Valley") and because capitalizing every word requires a
+stopword list to get right, which is more machinery than a display nicety
+justifies. Deduplication against `alsoKnownAs` still compares the raw
+lowercased value, so "Ice Plant" and "ice plant" from the model correctly collapse
+into one entry before the display casing is applied.
+
 ---
 
 ## 3. Fields added because they would otherwise force a migration

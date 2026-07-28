@@ -282,14 +282,16 @@ prompt is ignored. Three consequences:
 
 ```typescript
 interface PlantIdentity {
-  commonName: string;        // primary display name
-  alsoKnownAs: string[];     // regional/alternative names for the SAME plant
+  commonName: string;        // primary display name, sentence case
+  alsoKnownAs: string[];     // regional/alternative names for the SAME plant, sentence case
   botanicalName: string;     // binomial, "Lavandula angustifolia"
   genus: string;             // "Lavandula"
   family: string;            // "Lamiaceae"
   cultivar: string | null;   // "'Hidcote'"
 }
 ```
+
+`commonName` and `alsoKnownAs` are guaranteed **sentence case** ("English lavender", not "english lavender") — the server capitalizes the first letter regardless of what the model returned, so you never need to case-fix a display name yourself.
 
 This exists because near-duplicates are otherwise undetectable. A real v3 result
 returned *"Ice plant"*, *"Trailing ice plant"* and *"Pigface / noon flower"* as

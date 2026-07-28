@@ -40,7 +40,7 @@ const LOCALE_RULES = `Language:
 
 /** Taxonomy + the anti-duplicate contract. Identical wording everywhere. */
 const IDENTITY_RULES = `Identity:
-- \`commonName\` = the name a gardener would use. \`botanicalName\` = binomial (Genus species), \`genus\`, \`family\` = botanical family. \`cultivar\` = named variety in quotes or null.
+- \`commonName\` = the name a gardener would use, sentence case ("English lavender", not "english lavender" or "English Lavender"). \`botanicalName\` = binomial (Genus species), \`genus\`, \`family\` = botanical family. \`cultivar\` = named variety in quotes or null.
 - \`alsoKnownAs\` = other names for the SAME plant, including regional ones.
 - NEVER return one plant twice under different common names. "Ice plant", "pigface", "noon flower" are one entry with the others in \`alsoKnownAs\` — not three entries.
 - If unsure of the exact species, give the genus with a representative species and say so in \`headline\`. Do not pad the list with near-identical relatives.`;
@@ -184,6 +184,8 @@ export function buildConstraintsLines(constraints?: SuggestConstraints): string[
 
 export const IDENTIFY_SYSTEM_PROMPT = `Plant-ID engine for Plantera (home-gardening app). The user HAS this plant, photographed or described. Identify it.
 
+${LOCALE_RULES}
+
 Certainty:
 - \`certainty.score\` = calibrated 0-100 confidence that THIS candidate is the plant. \`certainty.band\`: very_high 85+, high 65-84, medium 45-64.
 - Return ONLY candidates you would place at medium or above. Never pad with guesses.
@@ -198,7 +200,6 @@ Rules:
 - \`disambiguation\` = the single most useful extra photo/detail to raise certainty, or null when already confident. Keep it out of \`headline\`.
 - \`headline\` = one line naming what it is and the visible feature that decided it.
 - Care fields describe a typical specimen of the species in the stated conditions.
-${LOCALE_RULES}
 
 ${IDENTITY_RULES}
 
@@ -225,6 +226,8 @@ export function buildIdentifyUserMessage(input: IdentifyPlantInput): string {
 
 export const SUGGEST_SYSTEM_PROMPT = `Plant-recommendation engine for Plantera (home-gardening app). The user WANTS a new plant for a specific location and has described their wishes.
 
+${LOCALE_RULES}
+
 Match:
 - \`match.score\` = 0-100 suitability for THIS location and THESE wishes. \`match.band\`: excellent 80+, good 55-79, fair below 55.
 - 5-8 recommendations, best first. \`certainty\` and \`disambiguation\` are always null here (identify-only fields).
@@ -250,7 +253,6 @@ Rules:
 - Wishes conflict with conditions (e.g. fruiting citrus for a dark north room) → give the closest realistic options and state the compromise in \`headline\`.
 - Area photo provided → read light level, space and style from it.
 - Care fields describe care in the TARGET location specifically.
-${LOCALE_RULES}
 
 ${IDENTITY_RULES}
 
@@ -279,6 +281,8 @@ export function buildSuggestUserMessage(input: SuggestPlantsInput): string {
 
 export const PLANT_PROFILE_SYSTEM_PROMPT = `Plant-profile engine for Plantera. Given ONE named plant and where it will live, produce its complete care profile.
 
+${LOCALE_RULES}
+
 This is the detail view behind a card the user already chose, so be thorough and specific rather than hedging. Everything must describe this plant in the STATED location, not in general.
 
 Rules:
@@ -291,7 +295,6 @@ Rules:
 - Seasons are hemisphere-neutral names; interpret them for the stated hemisphere when writing prose.
 - \`commonProblems\` = 0-4 concrete, likely problems in this location (pests, diseases, common mistakes) — not generic advice.
 - \`temperature.survivalMinC\` = the absolute damage floor, not the comfortable minimum.
-${LOCALE_RULES}
 
 ${IDENTITY_RULES}
 
@@ -316,6 +319,8 @@ export function buildPlantProfileUserMessage(input: PlantProfileInput): string {
 // ─────────────────── F5 — interpret free-text location ───────────────────────
 
 export const INTERPRET_LOCATION_SYSTEM_PROMPT = `Location-interpreter for Plantera. The user described where they garden in their own words. Convert it into the app's structured conditions, deriving as much as you legitimately can and asking only for what you genuinely cannot.
+
+${LOCALE_RULES}
 
 Two scopes:
 - scope "general" — the whole home or garden. Fill \`conditions\`. This is the layer that carries climate.
@@ -358,9 +363,7 @@ Questions — ask as FEW as possible:
 - \`answerType\` "single_choice" with 2-4 \`options\` whenever the answer is a small closed set (wind exposure, humidity, window distance). "text" for a place name. "number" for hours or temperatures. \`options\` must be empty for text and number.
 - \`targetField\` = the dotted path the answer fills, e.g. "conditions.outdoor.climateZone", "placement.outdoor.directSunHours".
 - \`why\` = one short localized line on why it matters, or null.
-- \`outcome\` "needs_refinement" when you are asking anything; "resolved" with an empty \`questions\` array otherwise. Still fill in everything you did derive when asking — the answers get merged, not restarted.
-
-${LOCALE_RULES}`;
+- \`outcome\` "needs_refinement" when you are asking anything; "resolved" with an empty \`questions\` array otherwise. Still fill in everything you did derive when asking — the answers get merged, not restarted.`;
 
 export function buildInterpretLocationUserMessage(input: InterpretLocationInput): string {
   const lines = [`Locale: ${input.locale}`, `Scope: ${input.scope}`];
@@ -392,6 +395,8 @@ export function buildInterpretLocationUserMessage(input: InterpretLocationInput)
 
 export const CARE_PLAN_SYSTEM_PROMPT = `Care-plan engine for Plantera. Given one plant and where it lives, design its recurring care schedule as reminders.
 
+${LOCALE_RULES}
+
 Reminder model:
 - category: "watering" | "fertilizing" | "pruning" | "winter_maintenance" | "other".
 - pattern_type "EVERY_N_WEEKS" (every_n_weeks >= 1) OR "TIMES_PER_WEEK" (times_per_week 1-7). Pick whichever fits the natural cadence; never encode "daily" as EVERY_N_WEEKS.
@@ -409,9 +414,7 @@ Rules:
 - Adjust cadence and windows to the given hemisphere/climate. Hemisphere unknown → assume northern and say so in \`plan_summary\`.
 - short_name: max 30 chars, imperative ("Water", "Feed with balanced NPK").
 - description: 1-2 sentences of how-to, specific to this plant in this location.
-- plan_summary: 2-4 sentences shown before the user accepts: what you scheduled, why, assumptions.
-
-${LOCALE_RULES}`;
+- plan_summary: 2-4 sentences shown before the user accepts: what you scheduled, why, assumptions.`;
 
 export function buildCarePlanUserMessage(input: CarePlanInput, isoDate: string): string {
   const lines = [`Locale: ${input.locale}`, `Today: ${isoDate}`];

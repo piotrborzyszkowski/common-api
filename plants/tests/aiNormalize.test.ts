@@ -172,6 +172,50 @@ describe('identity normalisation', () => {
     );
     expect(c.identity.commonName).toBe('Lavandula angustifolia');
   });
+
+  it('sentence-cases a lowercase commonName rather than trusting the model', () => {
+    const c = normalizeCandidate(
+      rawCandidate({
+        identity: { ...(rawCandidate().identity as object), commonName: 'ice plant' },
+      }),
+      outdoorCtx,
+    );
+    expect(c.identity.commonName).toBe('Ice plant');
+  });
+
+  it('does not double-capitalize or otherwise disturb an already-correct name', () => {
+    const c = normalizeCandidate(rawCandidate(), outdoorCtx); // 'English lavender'
+    expect(c.identity.commonName).toBe('English lavender');
+  });
+
+  it('sentence-cases alsoKnownAs entries for display consistency', () => {
+    const c = normalizeCandidate(
+      rawCandidate({
+        identity: {
+          ...(rawCandidate().identity as object),
+          commonName: 'Ice plant',
+          alsoKnownAs: ['pigface', 'noon flower'],
+        },
+      }),
+      outdoorCtx,
+    );
+    expect(c.identity.alsoKnownAs).toEqual(['Pigface', 'Noon flower']);
+  });
+
+  it('dedupes alsoKnownAs against the primary name regardless of casing', () => {
+    const c = normalizeCandidate(
+      rawCandidate({
+        identity: {
+          ...(rawCandidate().identity as object),
+          commonName: 'ice plant',
+          alsoKnownAs: ['Ice Plant', 'pigface'],
+        },
+      }),
+      outdoorCtx,
+    );
+    expect(c.identity.commonName).toBe('Ice plant');
+    expect(c.identity.alsoKnownAs).toEqual(['Pigface']);
+  });
 });
 
 // ──────────────────────────── Size ────────────────────────────
@@ -461,7 +505,8 @@ describe('normalizeIdentifyResponse', () => {
         rawCandidate({ certainty: { score: 92 }, identity: { commonName: 'high', botanicalName: 'B high', genus: 'B', family: 'F', alsoKnownAs: [], cultivar: null } }),
       ],
     });
-    expect(response.candidates.map((c) => c.identity.commonName)).toEqual(['high', 'mid']);
+    // Sentence-cased by normalizeIdentity — see the dedicated capitalization tests.
+    expect(response.candidates.map((c) => c.identity.commonName)).toEqual(['High', 'Mid']);
   });
 
   it(`drops candidates below the certainty floor of ${CERTAINTY_FLOOR}`, () => {

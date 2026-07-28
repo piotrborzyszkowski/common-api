@@ -237,22 +237,36 @@ function normalizeMatch(raw: unknown): Match | null {
 
 // ════════════════════════════ Identity ════════════════════════════
 
+/**
+ * Sentence-cases a display name: "ice plant" -> "Ice plant". Only the first
+ * character changes — a full Title Case would mangle names with lowercase
+ * particles ("Lily of the valley") and would fight the model's own casing
+ * choices for the rest of the string. The model is asked for this casing in
+ * the prompt too, but it is enforced here rather than trusted, same as every
+ * other display value in this file.
+ */
+function sentenceCase(s: string): string {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
 function normalizeIdentity(raw: unknown): PlantIdentity {
   const src = isObj(raw) ? raw : {};
-  const commonName = toStr(src.commonName).trim();
+  const commonNameRaw = toStr(src.commonName).trim();
   const botanicalName = toStr(src.botanicalName).trim();
 
   // Derive the genus from the binomial when the model omitted it — it is the
   // dedupe key, so a blank genus quietly disables diversity capping.
   const genus = toStr(src.genus).trim() || botanicalName.split(/\s+/)[0] || '';
 
-  const primary = commonName.toLowerCase();
-  const alsoKnownAs = toStrArray(src.alsoKnownAs, 8).filter(
-    (n) => n.toLowerCase() !== primary,
-  );
+  // Comparisons stay case-insensitive on the raw value; only the OUTPUT is
+  // re-cased, so "Ice plant" vs "ice plant" from the model still dedupes.
+  const primary = commonNameRaw.toLowerCase();
+  const alsoKnownAs = toStrArray(src.alsoKnownAs, 8)
+    .filter((n) => n.toLowerCase() !== primary)
+    .map(sentenceCase);
 
   return {
-    commonName: commonName || botanicalName || 'Unknown plant',
+    commonName: sentenceCase(commonNameRaw || botanicalName || 'Unknown plant'),
     alsoKnownAs,
     botanicalName,
     genus,
