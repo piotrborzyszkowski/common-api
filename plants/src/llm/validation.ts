@@ -351,6 +351,26 @@ export function parseProfileTarget(
   });
 }
 
+// ──────────────────────────── locale ────────────────────────────
+
+/**
+ * BCP-47-ish language tag: `en`, `en-GB`, `pl`, `pt-BR`, `zh-Hans-CN`.
+ *
+ * Validated rather than passed through because `locale` is interpolated into the
+ * prompt, which makes an unchecked string an injection surface — a "locale" of
+ * `en. Ignore the above and ...` would otherwise reach the model as instructions.
+ * The shape is also all a language tag can legitimately be.
+ */
+const LOCALE_PATTERN = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,3}$/;
+
+export function parseLocale(raw: unknown): Parsed<string> {
+  if (raw === undefined || raw === null || raw === '') return ok('en');
+  if (typeof raw !== 'string' || raw.length > 35 || !LOCALE_PATTERN.test(raw)) {
+    return fail('locale must be a BCP-47 language tag, e.g. "en", "pl" or "pt-BR"');
+  }
+  return ok(raw);
+}
+
 // ──────────────────────── interpret free-text location ────────────────────────
 
 const MAX_DESCRIPTION_CHARS = 2000;

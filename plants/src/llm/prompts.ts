@@ -23,6 +23,21 @@ import {
 
 // ─────────────────── Shared vocabulary rules (all endpoints) ──────────────────
 
+/**
+ * The locale contract. Appended to every system prompt so the rule is stated in
+ * the cached, static half rather than relying on one line of the user message.
+ *
+ * Being explicit about what must NOT be translated matters as much as what must:
+ * a translated enum value fails schema validation, and a translated botanical
+ * name breaks the taxonomy dedupe that stops duplicate recommendations.
+ */
+const LOCALE_RULES = `Language:
+- The user message states a locale (BCP-47, e.g. "en", "pl", "pt-BR"). Write EVERY user-facing string in that language — not English, and not a mix. This applies even when the user's own description was written in a different language.
+- User-facing (translate): \`headline\`, \`summary\`, \`notes\`, \`interpretation\`, \`assumptions\`, \`guidance\`, \`disambiguation\`, \`question\`, \`why\`, option \`label\`, \`checkBeforeWatering\`, \`amendment\`, \`phDescriptor\`, \`companionNotes\`, \`commonProblems\`, flower \`colors\`, edible \`parts\`, pruning and overwintering \`note\`/\`notes\`, and \`commonName\` (use the name a gardener in that language would actually say).
+- NEVER translate: any enum value (they are fixed API tokens), \`botanicalName\`, \`genus\`, \`family\`, \`cultivar\`, \`hardyToZone\`, \`regionName\`, or field names.
+- \`alsoKnownAs\` is the right home for names in other languages, including the original one the user typed.
+- Unfamiliar locale → use the closest widely-spoken language and say so in the relevant note field rather than silently falling back to English.`;
+
 /** Taxonomy + the anti-duplicate contract. Identical wording everywhere. */
 const IDENTITY_RULES = `Identity:
 - \`commonName\` = the name a gardener would use. \`botanicalName\` = binomial (Genus species), \`genus\`, \`family\` = botanical family. \`cultivar\` = named variety in quotes or null.
@@ -183,7 +198,7 @@ Rules:
 - \`disambiguation\` = the single most useful extra photo/detail to raise certainty, or null when already confident. Keep it out of \`headline\`.
 - \`headline\` = one line naming what it is and the visible feature that decided it.
 - Care fields describe a typical specimen of the species in the stated conditions.
-- All user-visible text in the requested locale.
+${LOCALE_RULES}
 
 ${IDENTITY_RULES}
 
@@ -235,7 +250,7 @@ Rules:
 - Wishes conflict with conditions (e.g. fruiting citrus for a dark north room) → give the closest realistic options and state the compromise in \`headline\`.
 - Area photo provided → read light level, space and style from it.
 - Care fields describe care in the TARGET location specifically.
-- All user-visible text in the requested locale.
+${LOCALE_RULES}
 
 ${IDENTITY_RULES}
 
@@ -276,7 +291,7 @@ Rules:
 - Seasons are hemisphere-neutral names; interpret them for the stated hemisphere when writing prose.
 - \`commonProblems\` = 0-4 concrete, likely problems in this location (pests, diseases, common mistakes) — not generic advice.
 - \`temperature.survivalMinC\` = the absolute damage floor, not the comfortable minimum.
-- All user-visible text in the requested locale.
+${LOCALE_RULES}
 
 ${IDENTITY_RULES}
 
@@ -345,7 +360,7 @@ Questions — ask as FEW as possible:
 - \`why\` = one short localized line on why it matters, or null.
 - \`outcome\` "needs_refinement" when you are asking anything; "resolved" with an empty \`questions\` array otherwise. Still fill in everything you did derive when asking — the answers get merged, not restarted.
 
-All user-visible text (\`interpretation\`, \`assumptions\`, \`question\`, \`why\`, \`label\`) in the requested locale. Enum values and \`regionName\` are never translated.`;
+${LOCALE_RULES}`;
 
 export function buildInterpretLocationUserMessage(input: InterpretLocationInput): string {
   const lines = [`Locale: ${input.locale}`, `Scope: ${input.scope}`];
@@ -395,7 +410,8 @@ Rules:
 - short_name: max 30 chars, imperative ("Water", "Feed with balanced NPK").
 - description: 1-2 sentences of how-to, specific to this plant in this location.
 - plan_summary: 2-4 sentences shown before the user accepts: what you scheduled, why, assumptions.
-- All user-visible text in the requested locale.`;
+
+${LOCALE_RULES}`;
 
 export function buildCarePlanUserMessage(input: CarePlanInput, isoDate: string): string {
   const lines = [`Locale: ${input.locale}`, `Today: ${isoDate}`];

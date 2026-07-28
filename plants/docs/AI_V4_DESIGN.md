@@ -244,10 +244,45 @@ exactly as outdoors** (a south-facing windowsill is a real measurement), and
 where winter cold reaches the plant despite being indoors.
 
 **Known product tension:** `LocalConditions.setting` is exclusive, but a user can
-own both a garden and houseplants. An area's setting may therefore differ from the
-general's, which means a client supporting both needs one general profile *per
-setting*. Flagged rather than solved; solving it properly means letting a user
-hold several named location profiles.
+own both a garden and houseplants. Since the API is stateless, this is entirely a
+client storage question — the right model is N locations each with N areas, of
+which "one indoor + one outdoor" is simply the common case. The advice in
+`AI_API.md` §10 is to store a list from the start even if the UI shows two, because
+retrofitting a list later means migrating user data.
+
+Two related gaps, both deliberate:
+
+- **Greenhouses and polytunnels fit neither setting.** They have full sunlight and
+  real seasons (so not `indoor`), but no wind and frost moderated by roughly a zone
+  (so not `outdoor`). The closest current fit is `indoor` +
+  `temperatureRegime: "unheated"`, which gets light and cold approximately right
+  while losing hardiness reasoning. A third setting value would be the honest fix,
+  but it widens an enum every client must handle — worth doing only once there is
+  demand.
+- **`temperatureRegimeOverride` was added to `IndoorPlacement`** so an unheated
+  conservatory inside a heated home is expressible as an *area* rather than forcing
+  a whole second general profile. Without it, the one indoor field that varies most
+  between rooms had no area-level override.
+
+### 2.14 Locale is validated, not passed through
+
+`locale` is interpolated into the prompt, which makes an unchecked string an
+injection surface — a "locale" of `en. Ignore the above and …` would arrive as
+instructions. It is therefore validated against a BCP-47 shape and a malformed tag
+is a `400` rather than a silent fallback to English.
+
+The locale contract moved into the **static** half of every system prompt rather
+than relying on one line of the user message, so it benefits from prompt caching
+and is stated once. It is explicit in both directions, because what must *not* be
+translated matters as much as what must: a translated enum value fails schema
+validation, and a translated `botanicalName` breaks the taxonomy dedupe that stops
+duplicate recommendations. `commonName` *is* translated — a Polish user wants
+"lawenda" — with the original name preserved in `alsoKnownAs`.
+
+The one honest gap: the server's fallback refinement question cannot be localised,
+since it is synthesized without a model call. Rather than pretend otherwise, every
+question carries **`localized: boolean`** so a client knows exactly when to
+substitute its own copy, keyed on `targetField`.
 
 ---
 

@@ -369,6 +369,7 @@ const INTERPRETED_PLACEMENT_SCHEMA = strictObject(
         windowDirection: nullableEnumOf(...COMPASS),
         humidityLevel: nullableEnumOf(...HUMIDITY_LEVELS),
         humidityPercent: nullableNum,
+        temperatureRegimeOverride: nullableEnumOf('heated', 'cool', 'unheated'),
       },
       true,
     ),
@@ -388,6 +389,8 @@ const INTERPRETED_PLACEMENT_SCHEMA = strictObject(
   true,
 );
 
+// `localized` is stamped server-side, not asked of the model: it records where
+// the text came from, which the model cannot know.
 const REFINEMENT_QUESTION_SCHEMA = strictObject({
   id: str,
   question: str,

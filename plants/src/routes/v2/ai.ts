@@ -37,6 +37,7 @@ import {
   parseConditions,
   parseConstraints,
   parseInterpretInput,
+  parseLocale,
   parsePlacement,
   parseProfileTarget,
 } from '../../llm/validation';
@@ -72,6 +73,20 @@ function validatePhoto(body: Record<string, unknown>): string | null {
 
 function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v : undefined;
+}
+
+/**
+ * Reads and validates `locale`, defaulting to English. Validated rather than
+ * passed through because it is interpolated into the prompt; see parseLocale.
+ * Returns undefined when the response has already been written.
+ */
+function takeLocale(body: Record<string, unknown>, res: Response): string | undefined {
+  const parsed = parseLocale(body.locale);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return undefined;
+  }
+  return parsed.value ?? 'en';
 }
 
 /**
@@ -159,6 +174,9 @@ router.post('/identify', async (req: Request, res: Response) => {
     const conditions = parseConditions(body.conditions);
     if (!conditions.ok) return res.status(400).json({ error: conditions.error });
 
+    const locale = takeLocale(body, res);
+    if (locale === undefined) return;
+
     const photo = await processPhoto(photoBase64, 'identify');
 
     if (!(await checkQuota(req, res))) return;
@@ -172,7 +190,7 @@ router.post('/identify', async (req: Request, res: Response) => {
       areaDescription: str(body.areaDescription),
       climateContext: str(body.climateContext),
       conditions: conditions.value,
-      locale: str(body.locale) || 'en',
+      locale,
     });
 
     return res.status(200).json(result);
@@ -209,6 +227,9 @@ router.post('/suggest', async (req: Request, res: Response) => {
     const constraints = parseConstraints(body.constraints);
     if (!constraints.ok) return res.status(400).json({ error: constraints.error });
 
+    const locale = takeLocale(body, res);
+    if (locale === undefined) return;
+
     const photo = await processPhoto(str(body.photoBase64), 'suggest');
 
     if (!(await checkQuota(req, res))) return;
@@ -225,7 +246,7 @@ router.post('/suggest', async (req: Request, res: Response) => {
       conditions: conditions.value,
       placement: placement.value,
       constraints: constraints.value,
-      locale: str(body.locale) || 'en',
+      locale,
     });
 
     return res.status(200).json(result);
@@ -249,6 +270,9 @@ router.post('/plant-profile', async (req: Request, res: Response) => {
     const placement = parsePlacement(body.placement, conditions.value?.setting);
     if (!placement.ok) return res.status(400).json({ error: placement.error });
 
+    const locale = takeLocale(body, res);
+    if (locale === undefined) return;
+
     if (!(await checkQuota(req, res))) return;
 
     const result = await getPlantProfile({
@@ -256,7 +280,7 @@ router.post('/plant-profile', async (req: Request, res: Response) => {
       conditions: conditions.value,
       placement: placement.value,
       climateContext: str(body.climateContext),
-      locale: str(body.locale) || 'en',
+      locale,
     });
 
     return res.status(200).json(result);
@@ -282,12 +306,15 @@ router.post('/interpret-location', async (req: Request, res: Response) => {
       return res.status(400).json({ error: `generalConditions: ${generalConditions.error}` });
     }
 
+    const locale = takeLocale(body, res);
+    if (locale === undefined) return;
+
     if (!(await checkQuota(req, res))) return;
 
     const result = await interpretLocation({
       ...target,
       generalConditions: generalConditions.value,
-      locale: str(body.locale) || 'en',
+      locale,
     });
 
     return res.status(200).json(result);
@@ -320,6 +347,9 @@ router.post('/care-plan', async (req: Request, res: Response) => {
     const conditions = parseConditions(body.conditions);
     if (!conditions.ok) return res.status(400).json({ error: conditions.error });
 
+    const locale = takeLocale(body, res);
+    if (locale === undefined) return;
+
     if (!(await checkQuota(req, res))) return;
 
     const result = await generateCarePlan({
@@ -328,7 +358,7 @@ router.post('/care-plan', async (req: Request, res: Response) => {
       existingReminders: body.existingReminders as unknown[] | undefined,
       climateContext: str(body.climateContext),
       conditions: conditions.value,
-      locale: str(body.locale) || 'en',
+      locale,
     });
 
     return res.status(200).json(result);

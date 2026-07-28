@@ -477,8 +477,11 @@ identical.
 - [ ] Refinement round: render `questions`, resend `description` **plus** `answers`
       (the call is stateless), then persist the resolved `conditions`.
 - [ ] `interpretation` / `assumptions` shown for confirmation and editable.
-- [ ] Multi-locale clients key their own question copy on `targetField` — the
-      server's rare fallback question is English.
+- [ ] `locale` sent as a BCP-47 tag (a malformed one is a 400, not a fallback).
+- [ ] Refinement questions with `localized: false` replaced by your own copy,
+      keyed on `targetField` — that fallback is English.
+- [ ] Location profiles stored as a **list** (N locations × N areas), even if the
+      UI only shows indoor + outdoor.
 - [ ] Persist and attach `conditions` to every AI call.
 - [ ] Two-phase flow: list → `plant-profile` on tap, not a profile per card.
 - [ ] Profile cache keyed on `botanicalName + setting + zone`.

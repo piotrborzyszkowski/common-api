@@ -189,6 +189,12 @@ export interface IndoorPlacement {
   directSunHours: number; // 0-24
   windowDirection?: Compass;
   humidityOverride?: HumidityReading;
+  /**
+   * Overrides the home's regime for this spot — an unheated conservatory or porch
+   * inside an otherwise heated home. Without this, a cold room could only be
+   * expressed as a whole separate general profile.
+   */
+  temperatureRegimeOverride?: IndoorTemperatureRegime;
 }
 
 export interface TemperatureOffset {
@@ -544,12 +550,19 @@ export interface RefinementOption {
  */
 export interface RefinementQuestion {
   id: string; // stable key; echoed back in ConditionAnswer.questionId
-  question: string; // localized
-  why: string | null; // localized; why it matters, for a UI hint
+  question: string; // written in the requested locale when `localized` is true
+  why: string | null; // ditto; why it matters, for a UI hint
   answerType: AnswerType;
   options: RefinementOption[]; // empty unless answerType is 'single_choice'
   /** Dotted path this resolves, e.g. "conditions.outdoor.climateZone". */
   targetField: string;
+  /**
+   * False when the server synthesized this question because the model returned
+   * none — that fallback text is English regardless of `locale`. Clients that
+   * support several languages should substitute their own copy keyed on
+   * `targetField` whenever this is false.
+   */
+  localized: boolean;
 }
 
 /** An answer to a previously returned RefinementQuestion. */

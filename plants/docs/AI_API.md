@@ -72,9 +72,22 @@ Missing/invalid → `401 { "error": "..." }`. See `MOBILE_HANDOFF.md` §2.
 ## 4. Global conventions
 
 - **Content type:** `application/json` both ways.
-- **Locale:** optional `locale` (default `"en"`). Every user-visible string in the
-  response — including inside nested care objects — is written in that locale.
-  Enum *values* are never localised.
+- **Locale:** optional `locale`, a **BCP-47 tag** (`"en"`, `"pl"`, `"pt-BR"`,
+  `"zh-Hans-CN"`), default `"en"`. Every user-visible string in the response —
+  including inside nested care objects — is written in that language, even when
+  the user's own input was in a different one.
+  - **Never localised:** any enum value (they are fixed API tokens),
+    `botanicalName`, `genus`, `family`, `cultivar`, `hardyToZone`, `regionName`.
+  - **Localised:** `headline`, `summary`, `interpretation`, `assumptions`,
+    `guidance`, `disambiguation`, all `notes`/`note` fields, `checkBeforeWatering`,
+    `amendment`, `phDescriptor`, `commonProblems`, `companionNotes`, question text
+    and option labels — **and `commonName`**, which is the name a gardener in that
+    language would actually use. The original name the user typed will appear in
+    `identity.alsoKnownAs`.
+  - A malformed tag is a **`400`**, not a silent fallback: `locale` reaches the
+    prompt, so it is validated rather than passed through.
+  - One exception to full localisation is documented in §10 (the server's fallback
+    refinement question).
 - **Units:** metric. Centimetres, litres, °C. Convert for display.
 - **Photos:** raw base64 in `photoBase64` (**no** `data:` prefix) plus `mediaType`
   from `image/jpeg|png|webp|gif`.
@@ -199,6 +212,9 @@ interface SuggestPlacement {
     directSunHours: number;                                             // REQUIRED, 0-24
     windowDirection?: "N"|"NE"|"E"|"SE"|"S"|"SW"|"W"|"NW";
     humidityOverride?: { level: "dry"|"average"|"humid"; percent?: number };
+    // Overrides the home's regime for this spot — an unheated conservatory or
+    // porch inside an otherwise heated home.
+    temperatureRegimeOverride?: "heated" | "cool" | "unheated";
   };
   outdoor?: {
     directSunHours: number;                                             // REQUIRED, 0-24
@@ -819,11 +835,12 @@ is **stateless** — always resend the original `description` alongside the answ
 
 interface RefinementQuestion {
   id: string;                             // echo back as ConditionAnswer.questionId
-  question: string;                       // localized
-  why: string | null;                     // localized one-liner; render as a hint
+  question: string;                       // in `locale` when localized is true
+  why: string | null;                     // one-liner; render as a hint
   answerType: "text" | "single_choice" | "number";
   options: Array<{ value: string; label: string }>;   // ≥2 for single_choice, else empty
   targetField: string;                    // "conditions.outdoor.climateZone"
+  localized: boolean;                     // false = English server fallback; substitute your own
 }
 ```
 
@@ -869,9 +886,40 @@ Indoors is genuinely different, and the endpoint enforces it:
 - A **balcony or terrace is outdoor**, despite being paved and pot-only — wind and
   frost reach it.
 
-> **An area's setting may differ from the general's.** A user with a garden
-> (`outdoor` general) can still add an indoor windowsill area. If your product
-> supports both, hold one general profile *per setting* rather than one per user.
+### How many location profiles should a client hold?
+
+The API is stateless — it takes `conditions` and `placement` per call — so the
+number of profiles is entirely the client's choice. The right mental model is
+**N locations, each with N areas**:
+
+```
+Location  ("Home", "Allotment")        → LocalConditions
+  └─ Area ("Front border", "Windowsill") → SuggestPlacement
+```
+
+**Two profiles (one indoor, one outdoor) covers the common case** — a house with a
+garden — and is a perfectly good v1. It stops being enough when:
+
+| Case | Why two isn't enough |
+|---|---|
+| Allotment or second home | Different zone, soil and exposure — a different `LocalConditions` entirely |
+| Unheated conservatory *inside* a heated home | Same `setting`, different `temperatureRegime`. Express as an **area** with `temperatureRegimeOverride` (below), or as its own location |
+| Moving house | Conditions change wholesale; a replaceable profile beats an edit-in-place |
+
+So: **model it as a list from the start, even if the UI only ever shows two.**
+Retrofitting one-profile-per-setting into a list later means migrating stored user
+data; starting with a list and rendering two costs nothing.
+
+Note that an **area's setting may legitimately differ from its location's** — a
+windowsill inside a house whose general profile is the garden. If you hold exactly
+two profiles, key them by `setting` and pick the one matching the area.
+
+**Not currently modelled: greenhouses and polytunnels.** They are neither cleanly
+`indoor` (they have full sunlight and real seasons) nor `outdoor` (no wind, frost
+moderated by roughly one zone). Today the closest fit is `indoor` with
+`temperatureRegime: "unheated"`, which gets light and cold approximately right but
+loses hardiness reasoning. Raise it if it matters to your users — it needs a
+schema decision, not a workaround.
 
 ### Refinement, and localisation of question text
 
@@ -889,11 +937,15 @@ Required per scope and setting:
 | `area` | outdoor | direct sun hours |
 | `area` | indoor | window distance, direct sun hours |
 
-`question`, `why` and `options[].label` come back in your `locale`. **One
-exception:** if the model returns no question for an incomplete result, the server
-synthesizes an English fallback so the flow can't dead-end. Multi-locale clients
-should therefore prefer their own copy keyed on `targetField` — that is exactly
-what the field is for — and treat the returned text as a default.
+`question`, `why` and `options[].label` come back in your `locale` — and
+**`localized: true`** says so explicitly.
+
+**One exception:** if the model returns no question for an incomplete result, the
+server synthesizes a fallback so the flow can't dead-end, and that text is English
+regardless of `locale`. Such a question carries **`localized: false`**. Multi-locale
+clients should branch on that flag and substitute their own copy keyed on
+`targetField` — which is exactly what the field is for. In practice this is rare;
+the prompt always asks.
 
 ### Suggested flow
 

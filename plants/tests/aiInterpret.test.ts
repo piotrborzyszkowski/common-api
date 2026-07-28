@@ -332,6 +332,37 @@ describe('area interpretation — the difference from the general', () => {
     });
   });
 
+  it('carries an indoor temperature override for an unheated conservatory', () => {
+    // Without this, a cold room inside a heated home could only be expressed as
+    // a whole separate general profile.
+    const res = normalize(
+      {
+        outcome: 'resolved',
+        setting: 'indoor',
+        confidence: 'high',
+        interpretation: 'An unheated conservatory with plenty of light.',
+        assumptions: [],
+        conditions: null,
+        placement: {
+          indoor: {
+            windowDistance: 'within_1m',
+            directSunHours: 5,
+            windowDirection: 'S',
+            humidityLevel: null,
+            humidityPercent: null,
+            temperatureRegimeOverride: 'unheated',
+          },
+          outdoor: null,
+        },
+        questions: [],
+      },
+      { ...AREA, settingHint: 'indoor' },
+    );
+
+    expect(res.outcome).toBe('resolved');
+    expect(res.placement!.indoor!.temperatureRegimeOverride).toBe('unheated');
+  });
+
   it('requires both window distance and sun hours for an indoor spot', () => {
     const res = normalize(
       {
@@ -499,6 +530,23 @@ describe('refinement questions', () => {
     expect(res.questions).toHaveLength(1);
     expect(res.questions[0].targetField).toBe('conditions.outdoor.climateZone');
     expect(res.questions[0].answerType).toBe('text');
+  });
+
+  it('flags whether question text is localized, so clients know when to substitute', () => {
+    // From the model → localized; the server's English fallback → not.
+    const fromModel = withQuestions([
+      {
+        id: 'region',
+        question: 'W jakim regionie mieszkasz?',
+        why: null,
+        answerType: 'text',
+        options: [],
+        targetField: 'conditions.outdoor.climateZone',
+      },
+    ]);
+    expect(fromModel.questions[0].localized).toBe(true);
+
+    expect(withQuestions([]).questions[0].localized).toBe(false);
   });
 
   it('tolerates junk input', () => {

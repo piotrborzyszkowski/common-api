@@ -900,6 +900,8 @@ function draftPlacement(raw: unknown, setting: Setting): Record<string, unknown>
     put(indoor, 'windowDistance', pickEnumOrNull(src.windowDistance, WINDOW_DISTANCES));
     put(indoor, 'directSunHours', optionalNum(src.directSunHours, 0, 24));
     put(indoor, 'windowDirection', pickEnumOrNull(src.windowDirection, COMPASS));
+    put(indoor, 'temperatureRegimeOverride',
+      pickEnumOrNull(src.temperatureRegimeOverride, TEMP_REGIMES));
     const level = pickEnumOrNull(src.humidityLevel, HUMIDITY_LEVELS);
     if (level) {
       const humidity: Record<string, unknown> = { level };
@@ -960,6 +962,7 @@ function normalizeQuestions(raw: unknown): RefinementQuestion[] {
       answerType,
       options,
       targetField: toStr(entry.targetField).trim(),
+      localized: true, // came from the model, which was told the locale
     });
     if (out.length >= MAX_QUESTIONS) break;
   }
@@ -975,6 +978,7 @@ function normalizeQuestions(raw: unknown): RefinementQuestion[] {
 function fallbackQuestion(scope: LocationScope, setting: Setting): RefinementQuestion {
   if (scope === 'general' && setting === 'outdoor') {
     return {
+      localized: false,
       id: 'region',
       question: 'Roughly which area do you live in? A region or the nearest town is enough.',
       why: 'It determines winter hardiness, which decides what survives outdoors.',
@@ -985,6 +989,7 @@ function fallbackQuestion(scope: LocationScope, setting: Setting): RefinementQue
   }
   if (scope === 'general') {
     return {
+      localized: false,
       id: 'humidity',
       question: 'How humid is your home, generally?',
       why: 'Dry indoor air rules out some plants entirely.',
@@ -998,6 +1003,7 @@ function fallbackQuestion(scope: LocationScope, setting: Setting): RefinementQue
     };
   }
   return {
+    localized: false,
     id: 'sun_hours',
     question: 'Roughly how many hours of direct sun does this spot get on a clear day?',
     why: 'Light is the strongest single factor in what will thrive there.',
