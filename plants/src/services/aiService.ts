@@ -5,6 +5,7 @@
  *   F1 identify_plant          → POST /v2/ai/identify      (lean candidate list)
  *   F2 suggest_plants_for_area → POST /v2/ai/suggest        (lean candidate list)
  *   F4 plant_profile           → POST /v2/ai/plant-profile  (full care for one plant)
+ *   F5 interpret_location      → POST /v2/ai/interpret-location (free text → conditions)
  *   F3 generate_care_plan      → POST /v2/ai/care-plan      (reminder schedule)
  *
  * Providers (config/ai `provider`):
@@ -24,16 +25,19 @@ import { logger } from '../config/logger';
 import {
   CARE_PLAN_SCHEMA,
   IDENTIFY_SCHEMA,
+  INTERPRET_LOCATION_SCHEMA,
   PLANT_PROFILE_SCHEMA,
   SUGGEST_SCHEMA,
 } from '../llm/schemas';
 import {
   buildCarePlanUserMessage,
   buildIdentifyUserMessage,
+  buildInterpretLocationUserMessage,
   buildPlantProfileUserMessage,
   buildSuggestUserMessage,
   CARE_PLAN_SYSTEM_PROMPT,
   IDENTIFY_SYSTEM_PROMPT,
+  INTERPRET_LOCATION_SYSTEM_PROMPT,
   PLANT_PROFILE_SYSTEM_PROMPT,
   SUGGEST_SYSTEM_PROMPT,
 } from '../llm/prompts';
@@ -43,6 +47,8 @@ import {
   CarePlanResponse,
   IdentifyPlantInput,
   IdentifyResponse,
+  InterpretLocationInput,
+  InterpretLocationResponse,
   PlantProfileInput,
   PlantProfileResponse,
   SuggestPlantsInput,
@@ -50,11 +56,16 @@ import {
 } from '../llm/types';
 import {
   normalizeIdentifyResponse,
+  normalizeInterpretResponse,
   normalizePlantProfile,
   normalizeSuggestResponse,
   NormalizeStats,
 } from './aiNormalize';
-import { settingOf } from '../llm/validation';
+import {
+  settingOf,
+  validatedConditionsOrNull,
+  validatedPlacementOrNull,
+} from '../llm/validation';
 import { getOpenAiApiKey } from './openAiSecret';
 
 // ──────────────────────────── Errors ────────────────────────────
@@ -469,6 +480,150 @@ function mockProfile(): unknown {
   };
 }
 
+/**
+ * Deterministic interpret output. Branches on the description so tests can drive
+ * both outcomes without scripting: a recognisable region resolves, anything with
+ * no geographic content asks for one.
+ */
+function mockInterpret(input: InterpretLocationInput): unknown {
+  // Answers from a previous round are part of what the model sees, so a region
+  // supplied that way must resolve just as one in the original description does.
+  const text = [input.description, ...(input.answers ?? []).map((a) => a.answer)]
+    .join(' ')
+    .toLowerCase();
+  const indoor =
+    input.setting === 'indoor' ||
+    /window|room|indoor|kitchen|bathroom|conservatory|sill/.test(text);
+  const hasRegion = /kaszub|california|poland|coast|scotland|kent|bavaria/.test(text);
+  const hasTemps = /-?\d+\s*°?c/.test(text);
+
+  if (input.scope === 'area') {
+    return {
+      outcome: 'resolved',
+      setting: indoor ? 'indoor' : 'outdoor',
+      confidence: 'medium',
+      interpretation: indoor
+        ? 'A shaded spot a couple of metres from the window.'
+        : 'A shadier, more sheltered corner than the rest of the garden.',
+      assumptions: ['Assumed roughly 2 hours of direct sun from "shady".'],
+      conditions: null,
+      placement: indoor
+        ? {
+            indoor: {
+              windowDistance: '1_to_3m',
+              directSunHours: 2,
+              windowDirection: null,
+              humidityLevel: null,
+              humidityPercent: null,
+            },
+            outdoor: null,
+          }
+        : {
+            indoor: null,
+            outdoor: {
+              directSunHours: 2,
+              sunDirection: null,
+              windOverride: 'sheltered',
+              temperatureOffsetDirection: null,
+              temperatureOffsetC: null,
+              availableWidthCm: null,
+              availableHeightCm: null,
+            },
+          },
+      questions: [],
+    };
+  }
+
+  if (indoor) {
+    return {
+      outcome: 'resolved',
+      setting: 'indoor',
+      confidence: 'medium',
+      interpretation: 'A normally heated home with average indoor humidity.',
+      assumptions: ['Assumed a heated living space.'],
+      conditions: {
+        regionName: null,
+        hemisphere: null,
+        indoor: { humidityLevel: 'average', humidityPercent: null, temperatureRegime: 'heated' },
+        outdoor: null,
+      },
+      placement: null,
+      questions: [],
+    };
+  }
+
+  if (!hasRegion && !hasTemps) {
+    // No geographic content: a climate zone would be invention, so ask.
+    return {
+      outcome: 'needs_refinement',
+      setting: 'outdoor',
+      confidence: 'low',
+      interpretation: 'A sunny, windy garden, but the location is not yet known.',
+      assumptions: ['Assumed full sun and habitual wind from the description.'],
+      conditions: {
+        regionName: null,
+        hemisphere: null,
+        indoor: null,
+        outdoor: {
+          climateZoneSystem: null,
+          climateZone: null,
+          winterMinC: null,
+          summerMaxC: null,
+          windExposure: 'windy',
+          soilTexture: null,
+          soilPh: null,
+          drainage: null,
+          floodsSeasonally: null,
+          coastal: null,
+        },
+      },
+      placement: null,
+      questions: [
+        {
+          id: 'region',
+          question: 'Roughly which area do you live in? A region or nearest town is enough.',
+          why: 'It sets winter hardiness, which decides what survives outdoors.',
+          answerType: 'text',
+          options: [],
+          targetField: 'conditions.outdoor.climateZone',
+        },
+      ],
+    };
+  }
+
+  return {
+    outcome: 'resolved',
+    setting: 'outdoor',
+    confidence: 'high',
+    interpretation:
+      'Kaszuby, northern Poland — cool humid continental, USDA 6b, winter minima near -18°C, ' +
+      'humid and often windy near the Baltic.',
+    assumptions: [
+      'Derived USDA 6b from the region.',
+      'Assumed sandy soil, typical of the area.',
+    ],
+    conditions: {
+      regionName: 'Kaszuby, northern Poland',
+      hemisphere: 'northern',
+      indoor: null,
+      outdoor: {
+        climateZoneSystem: 'USDA',
+        climateZone: '6b',
+        winterMinC: -18,
+        summerMaxC: 26,
+        windExposure: 'windy',
+        soilTexture: 'sandy',
+        soilPh: 'acidic',
+        drainage: 'free_draining',
+        floodsSeasonally: false,
+        coastal: false,
+      },
+    },
+    placement: null,
+    questions: [],
+  };
+}
+
 function mockCarePlan(): CarePlanResponse {
   return {
     plan_summary:
@@ -593,6 +748,50 @@ export async function getPlantProfile(
 
   const setting = settingOf(input.conditions, input.placement);
   return { schemaVersion: 4, profile: normalizePlantProfile(raw, setting) };
+}
+
+/**
+ * F5 — turn a free-text description of a home, garden or spot into the
+ * structured conditions the other endpoints consume.
+ *
+ * Cheap by comparison with the others (text-only, small schema), but the highest
+ * leverage: `conditions` is what makes every later call accurate, and asking a
+ * user to fill it in as a form is exactly the onboarding nobody completes.
+ */
+export async function interpretLocation(
+  input: InterpretLocationInput,
+): Promise<InterpretLocationResponse> {
+  const cfg = loadAiConfig();
+  const raw =
+    cfg.provider === 'mock'
+      ? runMock<unknown>(mockInterpret(input))
+      : await structuredCallOpenAI<unknown>(
+          'interpret_location',
+          INTERPRET_LOCATION_SYSTEM_PROMPT,
+          'interpret_location_v4',
+          INTERPRET_LOCATION_SCHEMA,
+          buildUserContent(buildInterpretLocationUserMessage(input)),
+        );
+
+  const response = normalizeInterpretResponse(
+    raw,
+    {
+      scope: input.scope,
+      settingHint: input.setting,
+      generalSetting: input.generalConditions?.setting,
+    },
+    validatedConditionsOrNull,
+    validatedPlacementOrNull,
+  );
+
+  if (response.outcome === 'needs_refinement') {
+    logger.info('Location interpretation needs refinement', {
+      scope: input.scope,
+      setting: response.setting,
+      questions: response.questions.map((q) => q.targetField),
+    });
+  }
+  return response;
 }
 
 /** F3 — turn a plant (+ area + climate) into a ready-to-insert reminder plan. */

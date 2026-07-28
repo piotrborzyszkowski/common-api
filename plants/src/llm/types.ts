@@ -131,8 +131,16 @@ export interface ClimateZone {
   zone: string; // "7b" (USDA), "H4" (RHS)
 }
 
+/**
+ * Rough indoor temperature regime. Indoor temperature is artificial, but not
+ * always *warm*: `unheated` covers conservatories, porches and garages, where
+ * winter cold genuinely matters despite being indoors.
+ */
+export type IndoorTemperatureRegime = 'heated' | 'cool' | 'unheated';
+
 export interface IndoorConditions {
   humidity: HumidityReading;
+  temperatureRegime?: IndoorTemperatureRegime;
 }
 
 export interface OutdoorConditions {
@@ -146,6 +154,15 @@ export interface OutdoorConditions {
    *  winter waterlogging but rot if it is wet in summer. */
   floodsSeasonally?: boolean;
   coastal?: boolean; // salt spray — a standard nursery category
+  /**
+   * Typical annual extreme minimum in °C — the same quantity USDA zones encode,
+   * so the two are interconvertible. Kept alongside `climateZone` because zone
+   * systems are US/UK-centric and a gardener in Poland knows their winter
+   * minimum but not their USDA zone.
+   */
+  winterMinC?: number;
+  /** Typical summer daytime maximum in °C. */
+  summerMaxC?: number;
 }
 
 /** The house or garden in general. Optional, but the biggest quality lever. */
@@ -154,6 +171,13 @@ export interface LocalConditions {
   indoor?: IndoorConditions; // required iff setting === 'indoor'
   outdoor?: OutdoorConditions; // required iff setting === 'outdoor'
   hemisphere?: Hemisphere; // defaults to northern
+  /**
+   * The region the user named, e.g. "Kaszuby, northern Poland" or "coastal
+   * California". Passed verbatim to every later call, because a named region
+   * carries rainfall pattern, humidity, season timing and local pest context
+   * that a zone number cannot.
+   */
+  regionName?: string;
 }
 
 // ═══════════════════ Request: placement + constraints (suggest) ═══════════════
@@ -174,7 +198,12 @@ export interface TemperatureOffset {
 
 export interface OutdoorPlacement {
   directSunHours: number; // 0-24
-  sunDirection: Compass;
+  /**
+   * Aspect the spot faces. Optional because plenty of users don't know it, and
+   * `directSunHours` already carries most of the signal — but it materially
+   * improves recommendations when known (N-facing 2 h is not S-facing 2 h).
+   */
+  sunDirection?: Compass;
   windOverride?: WindExposure;
   temperatureOffset?: TemperatureOffset;
   /** Available footprint, when the user knows it — enables a real space check. */
@@ -489,6 +518,83 @@ export interface SuggestResponse {
 export interface PlantProfileResponse {
   schemaVersion: 4;
   profile: PlantProfile;
+}
+
+// ═══════════════════ F5 — interpret free-text location ═══════════════════════
+
+/**
+ * Which layer the description is about.
+ *   'general' — the whole home or garden. Produces LocalConditions.
+ *   'area'    — one spot inside it, described as the DIFFERENCE from the general
+ *               ("shady, less wind than the rest"). Produces SuggestPlacement.
+ */
+export type LocationScope = 'general' | 'area';
+
+export type AnswerType = 'text' | 'single_choice' | 'number';
+
+export interface RefinementOption {
+  value: string; // the machine value to send back
+  label: string; // localized display text
+}
+
+/**
+ * A follow-up question, asked only when a REQUIRED field could not be derived.
+ * Deliberately few: an onboarding flow that interrogates the user is worse than
+ * one that makes a stated assumption.
+ */
+export interface RefinementQuestion {
+  id: string; // stable key; echoed back in ConditionAnswer.questionId
+  question: string; // localized
+  why: string | null; // localized; why it matters, for a UI hint
+  answerType: AnswerType;
+  options: RefinementOption[]; // empty unless answerType is 'single_choice'
+  /** Dotted path this resolves, e.g. "conditions.outdoor.climateZone". */
+  targetField: string;
+}
+
+/** An answer to a previously returned RefinementQuestion. */
+export interface ConditionAnswer {
+  questionId: string;
+  answer: string;
+}
+
+/**
+ * `resolved` means the structured result is complete enough to use in later
+ * calls — verified against the same validator the API uses on input, not merely
+ * asserted by the model.
+ */
+export type InterpretOutcome = 'resolved' | 'needs_refinement';
+
+export interface InterpretLocationResponse {
+  schemaVersion: 4;
+  outcome: InterpretOutcome;
+  /** Populated for scope 'general' (and opportunistically for 'area'). */
+  conditions: LocalConditions | null;
+  /** Populated for scope 'area' (and opportunistically for 'general'). */
+  placement: SuggestPlacement | null;
+  setting: Setting | null;
+  confidence: 'high' | 'medium' | 'low';
+  /** Localized plain-language readback, e.g. "Kaszuby, northern Poland — cool
+   *  humid continental, USDA 6b, often windy near the Baltic." Show it and let
+   *  the user correct it; an inferred climate zone drives hardiness advice. */
+  interpretation: string;
+  /** Localized: what was guessed rather than stated. */
+  assumptions: string[];
+  /** Empty when outcome is 'resolved'. At most 3. */
+  questions: RefinementQuestion[];
+}
+
+export interface InterpretLocationInput {
+  description: string;
+  scope: LocationScope;
+  /** Hint; the model may override it from the description ("sunny windowsill"). */
+  setting?: Setting;
+  /** For scope 'area': the already-known general conditions, so the model can
+   *  express only the difference and inherit the rest. */
+  generalConditions?: LocalConditions;
+  /** Answers to questions from a previous round. */
+  answers?: ConditionAnswer[];
+  locale: string;
 }
 
 // ════════════════════════════ Care plan (F3) ═════════════════════════════════

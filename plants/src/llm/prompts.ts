@@ -13,6 +13,7 @@
 import {
   CarePlanInput,
   IdentifyPlantInput,
+  InterpretLocationInput,
   LocalConditions,
   PlantProfileInput,
   SuggestConstraints,
@@ -73,14 +74,23 @@ export function buildConditionsLines(conditions?: LocalConditions): string[] {
   if (!conditions) return [];
   const lines = [`Setting: ${conditions.setting}`];
 
+  // A named region carries rainfall, humidity, season timing and local pest
+  // context that a zone number cannot, so it goes first.
+  if (conditions.regionName) lines.push(`Region: ${conditions.regionName}`);
+
   if (conditions.setting === 'indoor' && conditions.indoor) {
     lines.push(`House humidity: ${humidityText(conditions.indoor.humidity)}`);
+    if (conditions.indoor.temperatureRegime) {
+      lines.push(`Indoor temperature: ${conditions.indoor.temperatureRegime}`);
+    }
   }
 
   if (conditions.setting === 'outdoor' && conditions.outdoor) {
     const o = conditions.outdoor;
     lines.push(`Climate zone: ${o.climateZone.system} ${o.climateZone.zone}`);
     lines.push(`General wind exposure: ${o.windExposure}`);
+    if (o.winterMinC !== undefined) lines.push(`Typical winter minimum: ${o.winterMinC}°C`);
+    if (o.summerMaxC !== undefined) lines.push(`Typical summer maximum: ${o.summerMaxC}°C`);
     if (o.soilTexture) lines.push(`Soil texture: ${o.soilTexture}`);
     if (o.soilPh && o.soilPh !== 'unknown') lines.push(`Soil pH: ${o.soilPh}`);
     if (o.drainage) lines.push(`Drainage: ${o.drainage}`);
@@ -109,7 +119,9 @@ export function buildPlacementLines(placement?: SuggestPlacement): string[] {
 
   if (placement.outdoor) {
     const p = placement.outdoor;
-    lines.push(`Spot: ${p.directSunHours}h direct sun, faces ${p.sunDirection}`);
+    lines.push(
+      `Spot: ${p.directSunHours}h direct sun${p.sunDirection ? `, faces ${p.sunDirection}` : ''}`,
+    );
     if (p.windOverride) lines.push(`Spot wind (overrides general): ${p.windOverride}`);
     if (p.temperatureOffset) {
       const { direction, approxC } = p.temperatureOffset;
@@ -283,6 +295,81 @@ export function buildPlantProfileUserMessage(input: PlantProfileInput): string {
   lines.push(...buildPlacementLines(input.placement));
   if (input.climateContext) lines.push(`Climate: ${input.climateContext}`);
   lines.push('Produce the full care profile for this plant in this location.');
+  return lines.join('\n');
+}
+
+// ─────────────────── F5 — interpret free-text location ───────────────────────
+
+export const INTERPRET_LOCATION_SYSTEM_PROMPT = `Location-interpreter for Plantera. The user described where they garden in their own words. Convert it into the app's structured conditions, deriving as much as you legitimately can and asking only for what you genuinely cannot.
+
+Two scopes:
+- scope "general" — the whole home or garden. Fill \`conditions\`. This is the layer that carries climate.
+- scope "area" — ONE spot inside it, described relative to the general ("shady, less wind than the rest of the garden"). Fill \`placement\` with the DIFFERENCE only. Do not restate the general climate; it is inherited. When general conditions are supplied, read them as the baseline the user is comparing against.
+
+Deriving from a place name (the highest-value input):
+- A named region tells you far more than numbers: "Kaszuby" is northern Poland, cool humid continental, USDA 6b-7a, winter minima around -15 to -20°C, humid, often windy near the Baltic and frequently sandy or podzolic soil. "Coastal California" is mild Mediterranean, USDA 9b-10b, dry summers, salt air, minimal frost.
+- Set \`regionName\` to a normalised, recognisable form ("Kaszuby, northern Poland"). Later calls receive it verbatim, so it is worth getting right.
+- Derive \`climateZone\` (prefer USDA unless the user clearly uses RHS), \`winterMinC\` and \`summerMaxC\` from the region. Also set \`coastal\` when the region implies salt exposure, and \`windExposure\` when it implies habitual wind.
+- Reason about the hemisphere from the region and set \`hemisphere\`.
+
+Deriving from temperatures:
+- USDA zones ARE average annual extreme minima, so temperatures and zones convert both ways. "winter min -5°C" is about USDA 9a; -15°C is about 7a; -20°C is about 6a. Do this conversion rather than asking.
+- Given temperatures but no region, fill the zone and temperatures and set \`confidence\` no higher than "medium" — a bare number cannot tell you rainfall, humidity or season length.
+
+Rules:
+- Never invent a climate zone from a description with no geographic or temperature content. "Sunny and windy" is not a location. Ask instead.
+- Everything you inferred rather than were told goes in \`assumptions\`, one short localized line each.
+- \`interpretation\` = a localized plain-language readback of what you understood, including the zone and climate character. The user will be shown this to confirm or correct, so it must be specific enough to be worth correcting.
+- \`confidence\`: "high" = a named region or explicit zone; "medium" = temperatures only, or a vague region; "low" = mostly guesswork.
+
+INDOOR — a described indoor location is fundamentally different:
+- There is NO wind and NO climate zone indoors. Leave \`outdoor\` null and never fill \`windExposure\`, \`climateZone\`, \`winterMinC\`, \`summerMaxC\`, \`coastal\`, \`floodsSeasonally\` or \`soilTexture\` for an indoor location. Indoor temperature is artificial.
+- But LIGHT still matters and behaves exactly as outdoors: derive \`directSunHours\`, \`windowDistance\` and \`windowDirection\` from the description. A "bright south-facing windowsill" is a real light measurement; treat it as such.
+- \`temperatureRegime\` is the indoor temperature signal: "heated" for normal living space, "cool" for a consistently cooler room (unheated hallway, north bedroom), "unheated" for a conservatory, porch or garage that can approach freezing. An unheated conservatory matters to a plant even though it is indoors — set it when the description implies it.
+- \`humidityLevel\`: a bathroom or kitchen is "humid"; a room with forced-air heating in winter is "dry".
+- Setting is indoor when the description mentions rooms, windowsills, pots indoors, or a named room. Outdoor when it mentions garden, bed, border, slope, lawn, balcony or terrace. A balcony or terrace is OUTDOOR (wind and frost reach it) even though it is paved and has no soil.
+
+Slopes and aspect (outdoor):
+- "East-south slope" / "south-facing bank" is aspect: set \`sunDirection\` to the nearest compass value (SE here) and raise \`directSunHours\` accordingly for a sunny aspect in the northern hemisphere.
+- A slope also drains faster than flat ground — set \`drainage\` "free_draining" unless contradicted, and note it as an assumption.
+- Frost pockets (valley bottoms, enclosed dips) are colder; suntraps (walled courtyards, south walls) are warmer. Express those as \`temperatureOffsetDirection\` + \`temperatureOffsetC\` on an area, not by altering the general zone.
+
+Questions — ask as FEW as possible:
+- Ask ONLY for fields that are REQUIRED and that you cannot derive. Required for a general outdoor location: climate zone (or a region/temperature that yields one) and wind exposure. For a general indoor location: humidity level. For an outdoor area: direct sun hours. For an indoor area: window distance and direct sun hours.
+- Prefer ONE question. Never more than two unless two separate required fields are genuinely missing. Three is the hard maximum.
+- Never ask about anything optional (soil, pH, drainage, flooding, aspect, available space). Assume or omit those instead.
+- If a required field is merely uncertain rather than absent, make an assumption and record it — do not ask.
+- The single most valuable question is the region: "Roughly which area do you live in? A region or nearest town is enough." Prefer it over asking for temperatures.
+- \`answerType\` "single_choice" with 2-4 \`options\` whenever the answer is a small closed set (wind exposure, humidity, window distance). "text" for a place name. "number" for hours or temperatures. \`options\` must be empty for text and number.
+- \`targetField\` = the dotted path the answer fills, e.g. "conditions.outdoor.climateZone", "placement.outdoor.directSunHours".
+- \`why\` = one short localized line on why it matters, or null.
+- \`outcome\` "needs_refinement" when you are asking anything; "resolved" with an empty \`questions\` array otherwise. Still fill in everything you did derive when asking — the answers get merged, not restarted.
+
+All user-visible text (\`interpretation\`, \`assumptions\`, \`question\`, \`why\`, \`label\`) in the requested locale. Enum values and \`regionName\` are never translated.`;
+
+export function buildInterpretLocationUserMessage(input: InterpretLocationInput): string {
+  const lines = [`Locale: ${input.locale}`, `Scope: ${input.scope}`];
+  if (input.setting) lines.push(`Setting (client hint): ${input.setting}`);
+
+  if (input.scope === 'area' && input.generalConditions) {
+    lines.push('Known general conditions for the whole home/garden (the baseline):');
+    lines.push(...buildConditionsLines(input.generalConditions).map((l) => `  ${l}`));
+  }
+
+  lines.push(`Description: ${input.description}`);
+
+  if (input.answers?.length) {
+    lines.push('Answers to previous follow-up questions:');
+    for (const a of input.answers) {
+      lines.push(`  ${a.questionId}: ${a.answer}`);
+    }
+  }
+
+  lines.push(
+    input.scope === 'general'
+      ? 'Interpret this as the general home/garden conditions.'
+      : 'Interpret this as one specific spot, expressed as the difference from the general conditions.',
+  );
   return lines.join('\n');
 }
 

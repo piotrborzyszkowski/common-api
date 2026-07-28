@@ -1,8 +1,9 @@
 # plants-api
 
 Plantera backend: Areas, Plants, Species catalog, and the AI endpoints
-(identify / suggest / plant-profile / care-plan). Express + DynamoDB + Cognito JWT auth,
-served behind the shared nginx router under the `/plants/*` prefix.
+(identify / suggest / plant-profile / interpret-location / care-plan).
+Express + DynamoDB + Cognito JWT auth, served behind the shared nginx router
+under the `/plants/*` prefix.
 
 ## Endpoints
 
@@ -12,7 +13,7 @@ served behind the shared nginx router under the `/plants/*` prefix.
 | Areas | `POST/GET /v2/areas`, `GET/PATCH /v2/areas/:id`, `POST /v2/areas/:id/archive` |
 | Plants | `POST/GET /v2/plants`, `GET/PATCH /v2/plants/:id`, `POST /v2/plants/:id/mark-planted` |
 | Species | `GET /v2/species`, `GET /v2/species/:id` (public catalog) |
-| AI (F1–F4) | `POST /v2/ai/identify`, `POST /v2/ai/suggest`, `POST /v2/ai/plant-profile`, `POST /v2/ai/care-plan` |
+| AI (F1–F5) | `POST /v2/ai/identify`, `POST /v2/ai/suggest`, `POST /v2/ai/plant-profile`, `POST /v2/ai/interpret-location`, `POST /v2/ai/care-plan` |
 | AI (legacy) | `POST /v2/plants/:id/analyze`, `POST /v2/plants/:id/analysis/decision` |
 
 ## Documentation

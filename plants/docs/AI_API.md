@@ -13,6 +13,7 @@ This document is self-contained. Rationale and rejected alternatives live in
 | F1 | `identify_plant` | `POST /v2/ai/identify` | lean candidate list, scored by **certainty** |
 | F2 | `suggest_plants_for_area` | `POST /v2/ai/suggest` | lean candidate list, scored by **match** |
 | F4 | `plant_profile` | `POST /v2/ai/plant-profile` | **full** care profile for one plant |
+| F5 | `interpret_location` | `POST /v2/ai/interpret-location` | free text → structured `conditions` / `placement` |
 | F3 | `generate_care_plan` | `POST /v2/ai/care-plan` | reminder schedule for one plant |
 
 ---
@@ -51,6 +52,7 @@ reaches the service:
 https://<api-host>/plants/v2/ai/identify
 https://<api-host>/plants/v2/ai/suggest
 https://<api-host>/plants/v2/ai/plant-profile
+https://<api-host>/plants/v2/ai/interpret-location
 https://<api-host>/plants/v2/ai/care-plan
 ```
 
@@ -84,7 +86,7 @@ Missing/invalid → `401 { "error": "..." }`. See `MOBILE_HANDOFF.md` §2.
     — a 4032×3024 photo is ~10 MB against ~1.2 MB at 2048, and that difference is
     the user's upload time and mobile data.
 - **Voice:** transcripts only (`voiceTranscript`). Transcribe on device.
-- **Quota:** all four endpoints share one per-user **daily quota** (default 20).
+- **Quota:** all five endpoints share one per-user **daily quota** (default 20).
   `429` carries `used` and `limit`. Validation failures never consume quota.
 - **Timeouts:** set the client HTTP timeout to **≥ 60 s** and show progress.
 
@@ -115,9 +117,12 @@ back tomorrow / upsell".
 
 ### 5.1 `conditions` — the house or garden in general
 
-Optional on all four endpoints, and the single biggest quality lever in the API.
+Optional on all endpoints, and the single biggest quality lever in the API.
 Without it the model cannot judge hardiness, and outdoor-only response blocks
 come back `null`. Collect it once in onboarding and attach it to every call.
+
+**You do not have to build a form for this.** `POST /v2/ai/interpret-location`
+(§10) turns "Kaszuby" or "sunny, windy, east-south slope" into this object.
 
 ```typescript
 interface LocalConditions {
@@ -129,6 +134,9 @@ interface LocalConditions {
       level: "dry" | "average" | "humid";     // dry <40%, average 40-60%, humid >60%
       percent?: number;                       // 0-100, only with a hygrometer
     };
+    // Indoor temperature is artificial but not always warm: "unheated" covers a
+    // conservatory, porch or garage, where winter cold matters despite being indoors.
+    temperatureRegime?: "heated" | "cool" | "unheated";
   };
 
   // REQUIRED iff setting === "outdoor"; must be ABSENT otherwise
@@ -144,9 +152,12 @@ interface LocalConditions {
     drainage?: "free_draining" | "average" | "slow" | "waterlogged";
     floodsSeasonally?: boolean;               // winter waterlogging ≠ permanent bog
     coastal?: boolean;                        // salt spray
+    winterMinC?: number;                      // typical annual extreme minimum, °C
+    summerMaxC?: number;                      // typical summer daytime maximum, °C
   };
 
   hemisphere?: "northern" | "southern";       // defaults to northern
+  regionName?: string;                        // "Kaszuby, northern Poland"
 }
 ```
 
@@ -164,6 +175,14 @@ Notes on the vocabulary:
   normal requirement, which is only expressible with two fields.
 - **`soilPh` accepts `"unknown"`** — most users have never tested. Send it rather
   than omitting the field if you asked and they didn't know.
+- **`regionName` is worth more than the zone.** A named region carries rainfall
+  pattern, humidity, season timing and local pests; a zone number carries one
+  temperature. It is passed to every later call verbatim, so keep it when you
+  have it.
+- **`winterMinC` / `summerMaxC`** are an alternative route to hardiness for users
+  who know their temperatures but not their USDA zone. USDA zones *are* average
+  annual extreme minima, so the two are interconvertible and the interpret
+  endpoint fills both.
 
 The legacy free-text `climateContext` still works and is appended to the prompt
 verbatim. Use `conditions` for anything the app can model.
@@ -183,7 +202,7 @@ interface SuggestPlacement {
   };
   outdoor?: {
     directSunHours: number;                                             // REQUIRED, 0-24
-    sunDirection: "N"|"NE"|"E"|"SE"|"S"|"SW"|"W"|"NW";                  // REQUIRED
+    sunDirection?: "N"|"NE"|"E"|"SE"|"S"|"SW"|"W"|"NW";                 // optional
     windOverride?: "sheltered" | "normal" | "windy";
     temperatureOffset?: { direction: "warmer"|"colder"; approxC?: number };  // 0-30
     availableWidthCm?: number;                                          // real space check
@@ -199,6 +218,10 @@ whole request (so an outdoor placement alone still unlocks `hardiness`).
 Spot data always overrides the general values: `humidityOverride` beats house
 humidity, `windOverride` beats general exposure, `temperatureOffset` shifts the
 effective zone.
+
+`sunDirection` is optional because plenty of users don't know their aspect and
+`directSunHours` already carries most of the signal — but send it when you have
+it, since N-facing 2 h is not S-facing 2 h.
 
 ### 5.3 `constraints` — hard filters and preferences (suggest)
 
@@ -746,7 +769,174 @@ curl -X POST "https://<api-host>/plants/v2/ai/plant-profile" \
 
 ---
 
-## 10. F3 — Care plan · `POST /v2/ai/care-plan`
+## 10. F5 — Interpret a location · `POST /v2/ai/interpret-location`
+
+Turns a free-text description of a home, garden or spot into the structured
+objects the other endpoints consume. This is how `conditions` gets collected
+without asking the user to fill in a form — which is the onboarding nobody
+completes.
+
+It handles two layers, selected by `scope`:
+
+| `scope` | Describes | Produces |
+|---|---|---|
+| `general` | the whole home or garden — *"Kaszuby"*, *"coastal California"* | `conditions` |
+| `area` | one spot inside it, **as a difference** — *"shady, usually less wind than the rest"* | `placement` |
+
+### Request
+
+```jsonc
+{
+  "description": "Kaszuby, sunny south-facing slope",   // REQUIRED, max 2000 chars
+  "scope": "general",                                   // REQUIRED: "general" | "area"
+  "setting": "outdoor",                                 // optional hint; the model may override
+  "generalConditions": LocalConditions,                 // optional, for scope "area": the baseline
+  "answers": [                                          // optional: answers from a previous round
+    { "questionId": "region", "answer": "Kaszuby, Poland" }
+  ],
+  "locale": "en"
+}
+```
+
+`answers` echoes `questions[].id` from the previous response, so you never have to
+splice text into `description` yourself. Max 6 entries, 500 chars each. The call
+is **stateless** — always resend the original `description` alongside the answers.
+
+### Response `200`
+
+```typescript
+{
+  schemaVersion: 4;
+  outcome: "resolved" | "needs_refinement";
+  conditions: LocalConditions | null;     // §5.1 — populated for scope "general"
+  placement: SuggestPlacement | null;     // §5.2 — populated for scope "area"
+  setting: "indoor" | "outdoor";
+  confidence: "high" | "medium" | "low";
+  interpretation: string;                 // localized plain-language readback
+  assumptions: string[];                  // localized; what was guessed, ≤6
+  questions: RefinementQuestion[];        // empty when resolved; ≤3 otherwise
+}
+
+interface RefinementQuestion {
+  id: string;                             // echo back as ConditionAnswer.questionId
+  question: string;                       // localized
+  why: string | null;                     // localized one-liner; render as a hint
+  answerType: "text" | "single_choice" | "number";
+  options: Array<{ value: string; label: string }>;   // ≥2 for single_choice, else empty
+  targetField: string;                    // "conditions.outdoor.climateZone"
+}
+```
+
+**`outcome` is verified, not asserted.** The server runs the model's draft through
+the *same validator* it applies to client-supplied `conditions`/`placement`. So:
+
+- `outcome: "resolved"` ⟹ the non-null object **can be passed straight into
+  identify / suggest / plant-profile** with no further checks.
+- `outcome: "needs_refinement"` ⟹ the primary object is `null` and `questions` is
+  non-empty. Ask, then call again with `answers`.
+
+A useful corollary: if the result is already complete, any questions the model
+tried to ask are **discarded**. The user is never asked something non-blocking.
+
+### What it derives
+
+| Input | Result |
+|---|---|
+| `"Kaszuby"` | `regionName: "Kaszuby, northern Poland"`, USDA 6b, `winterMinC: -18`, humid continental, `windExposure: "windy"` — `confidence: "high"` |
+| `"winter min -5C, summer avg 20C, max 30C"` | USDA ~9a from the temperatures (zones *are* average annual extreme minima), `winterMinC: -5`, `summerMaxC: 30` — `confidence: "medium"`, because a bare number says nothing about rainfall or season length |
+| `"sunny, windy, east-south slope"` | `windExposure: "windy"`, `sunDirection: "SE"`, `drainage: "free_draining"` (slopes shed water) — but **no climate zone**, so `needs_refinement` with one question asking for the region |
+| `"shady, usually less wind than general"` (scope `area`) | `directSunHours: 2`, `windOverride: "sheltered"`. No aspect is invented and none is asked for |
+
+**Encourage a place name.** A region is worth more than temperatures: it carries
+rainfall pattern, humidity, season timing and local pests. Prompting with *"a
+region or nearest town is enough"* gets `confidence: "high"` in one round.
+
+### Indoor locations
+
+Indoors is genuinely different, and the endpoint enforces it:
+
+- **No wind, no climate zone, no soil, no flooding, no coastal flag.** Indoor
+  temperature is artificial, so the whole `outdoor` branch stays `null` even if
+  the description mentions the region.
+- **Sunlight still applies exactly as outdoors.** *"Bright south-facing
+  windowsill"* is a real light measurement and is derived into
+  `windowDistance`, `directSunHours` and `windowDirection`.
+- **`temperatureRegime` is the indoor temperature signal** — `"unheated"` for a
+  conservatory, porch or garage that can approach freezing, which matters to a
+  plant despite being indoors.
+- `regionName` and `hemisphere` are still kept indoors: they drive daylight length
+  and season timing.
+- A **balcony or terrace is outdoor**, despite being paved and pot-only — wind and
+  frost reach it.
+
+> **An area's setting may differ from the general's.** A user with a garden
+> (`outdoor` general) can still add an indoor windowsill area. If your product
+> supports both, hold one general profile *per setting* rather than one per user.
+
+### Refinement, and localisation of question text
+
+Questions are deliberately scarce — only for a **required** field that could not
+be derived, one where possible, three maximum, and never for anything optional
+(soil, pH, drainage, aspect, space). If a required value is merely uncertain, the
+model assumes and records it in `assumptions` instead of asking.
+
+Required per scope and setting:
+
+| scope | setting | must be derivable |
+|---|---|---|
+| `general` | outdoor | climate zone (or region/temperatures yielding one), wind exposure |
+| `general` | indoor | humidity level |
+| `area` | outdoor | direct sun hours |
+| `area` | indoor | window distance, direct sun hours |
+
+`question`, `why` and `options[].label` come back in your `locale`. **One
+exception:** if the model returns no question for an incomplete result, the server
+synthesizes an English fallback so the flow can't dead-end. Multi-locale clients
+should therefore prefer their own copy keyed on `targetField` — that is exactly
+what the field is for — and treat the returned text as a default.
+
+### Suggested flow
+
+1. Onboarding: one text field, *"Describe your garden — a region name is enough"*
+   → `scope: "general"`.
+2. `needs_refinement` → render `questions` (one screen), then call again with
+   `answers` **and** the original `description`.
+3. `resolved` → show `interpretation` and `assumptions` for confirmation. **Let
+   the user correct it** — an inferred climate zone drives hardiness advice.
+4. Persist `conditions` and attach it to every later AI call.
+5. Per area: same field, `scope: "area"`, passing the saved `conditions` as
+   `generalConditions`. Persist the returned `placement` against that area.
+
+### Example
+
+```bash
+curl -X POST "https://<api-host>/plants/v2/ai/interpret-location" \
+  -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \
+  -d '{
+    "description": "kaszuby, dziki ogród na skarpie",
+    "scope": "general",
+    "locale": "pl"
+  }'
+```
+
+Then, for one bed inside it:
+
+```bash
+curl -X POST "https://<api-host>/plants/v2/ai/interpret-location" \
+  -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \
+  -d '{
+    "description": "shady corner behind the shed, less wind than the rest",
+    "scope": "area",
+    "generalConditions": { "setting": "outdoor", "regionName": "Kaszuby, northern Poland",
+                           "outdoor": { "climateZone": { "system": "USDA", "zone": "6b" },
+                                        "windExposure": "windy" } },
+    "locale": "en"
+  }'
+```
+
+---
+
+## 11. F3 — Care plan · `POST /v2/ai/care-plan`
 
 Turns one plant into a ready-to-insert reminder schedule.
 
@@ -800,11 +990,17 @@ unchanged in v4.
 
 ---
 
-## 11. Recommended client flows
+## 12. Recommended client flows
+
+**Onboarding (do this first)**
+
+1. One text field → `POST /v2/ai/interpret-location`, `scope: "general"`.
+2. Answer any `questions`, confirm the `interpretation`, persist `conditions`.
+3. Attach that `conditions` to every AI call from then on.
 
 **Identify → save**
 
-1. `POST /v2/ai/identify` with photo + `conditions`.
+1. `POST /v2/ai/identify` with photo + `conditions` (from onboarding).
 2. `outcome !== "identified"` → show `guidance`, offer retake. Stop.
 3. User picks a candidate → `POST /v2/ai/plant-profile` with its
    `identity.botanicalName` (+ `cultivar`) and the same `conditions`.
@@ -839,7 +1035,7 @@ the model's species may not be in your catalog at all.
 
 ---
 
-## 12. Migrating from v3
+## 13. Migrating from v3
 
 Breaking, and deliberately so — these are semantic renames that cannot be done
 additively:
@@ -857,6 +1053,8 @@ additively:
 | `candidates` only | `outcome` + `candidates` + `guidance` |
 | full care in the list | lean list + `plant-profile` |
 | all v2 prose fields | **removed** |
+| conditions collected by form only | `POST /v2/ai/interpret-location` derives them from free text |
+| `placement.sunDirection` required | optional |
 
 Notable behaviour changes:
 

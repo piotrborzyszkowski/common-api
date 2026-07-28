@@ -11,6 +11,7 @@
  * dependency and these are the only structured inputs in it.
  */
 import {
+  ConditionAnswer,
   LocalConditions,
   PlantProfileInput,
   SuggestConstraints,
@@ -32,6 +33,7 @@ const WINDOW_DISTANCES: readonly string[] = ['windowsill', 'within_1m', '1_to_3m
 const SOIL_TEXTURES: readonly string[] = ['sandy', 'loam', 'clay', 'chalky', 'peaty'];
 const PH_BANDS_WITH_UNKNOWN: readonly string[] = ['acidic', 'neutral', 'alkaline', 'unknown'];
 const DRAINAGE: readonly string[] = ['free_draining', 'average', 'slow', 'waterlogged'];
+const TEMP_REGIMES: readonly string[] = ['heated', 'cool', 'unheated'];
 const EFFORTS: readonly string[] = ['low', 'medium', 'any'];
 const PURPOSES: readonly string[] = [
   'ornamental_foliage',
@@ -136,8 +138,14 @@ export function parseConditions(raw: unknown): Parsed<LocalConditions> {
   if (settingError) return fail(settingError);
   const setting = raw.setting as 'indoor' | 'outdoor';
 
-  const hemisphereError = checkEnum(raw.hemisphere, HEMISPHERES, 'conditions.hemisphere', false);
-  if (hemisphereError) return fail(hemisphereError);
+  const topError = firstError([
+    checkEnum(raw.hemisphere, HEMISPHERES, 'conditions.hemisphere', false),
+    raw.regionName !== undefined &&
+    (typeof raw.regionName !== 'string' || !raw.regionName.trim() || raw.regionName.length > 120)
+      ? 'conditions.regionName must be a non-empty string (max 120 chars)'
+      : null,
+  ]);
+  if (topError) return fail(topError);
 
   // The branches are mutually exclusive: sending the wrong one usually means the
   // client's state is confused, and silently ignoring it would make the model
@@ -149,8 +157,16 @@ export function parseConditions(raw: unknown): Parsed<LocalConditions> {
     if (!isPlainObject(raw.indoor)) {
       return fail('conditions.indoor is required when setting is "indoor"');
     }
-    const humidityError = checkHumidity(raw.indoor.humidity, 'conditions.indoor.humidity');
-    if (humidityError) return fail(humidityError);
+    const indoorError = firstError([
+      checkHumidity(raw.indoor.humidity, 'conditions.indoor.humidity'),
+      checkEnum(
+        raw.indoor.temperatureRegime,
+        TEMP_REGIMES,
+        'conditions.indoor.temperatureRegime',
+        false,
+      ),
+    ]);
+    if (indoorError) return fail(indoorError);
   } else {
     if (raw.indoor !== undefined) {
       return fail('conditions.indoor must be omitted when setting is "outdoor"');
@@ -185,6 +201,8 @@ export function parseConditions(raw: unknown): Parsed<LocalConditions> {
       checkEnum(o.drainage, DRAINAGE, 'conditions.outdoor.drainage', false),
       checkBoolean(o.floodsSeasonally, 'conditions.outdoor.floodsSeasonally'),
       checkBoolean(o.coastal, 'conditions.outdoor.coastal'),
+      checkNumber(o.winterMinC, -70, 40, 'conditions.outdoor.winterMinC', false),
+      checkNumber(o.summerMaxC, -20, 60, 'conditions.outdoor.summerMaxC', false),
     ]);
     if (error) return fail(error);
   }
@@ -239,7 +257,7 @@ export function parsePlacement(
     const p = raw.outdoor;
     const error = firstError([
       checkNumber(p.directSunHours, 0, 24, 'placement.outdoor.directSunHours', true),
-      checkEnum(p.sunDirection, COMPASS, 'placement.outdoor.sunDirection', true),
+      checkEnum(p.sunDirection, COMPASS, 'placement.outdoor.sunDirection', false),
       checkEnum(p.windOverride, WIND, 'placement.outdoor.windOverride', false),
       checkNumber(p.availableWidthCm, 1, 100_000, 'placement.outdoor.availableWidthCm', false),
       checkNumber(p.availableHeightCm, 1, 100_000, 'placement.outdoor.availableHeightCm', false),
@@ -331,6 +349,93 @@ export function parseProfileTarget(
     commonName: commonName as string | undefined,
     cultivar: cultivar as string | undefined,
   });
+}
+
+// ──────────────────────── interpret free-text location ────────────────────────
+
+const MAX_DESCRIPTION_CHARS = 2000;
+const MAX_ANSWERS = 6;
+
+/**
+ * The free-text interpret request. `description` is the only required field; the
+ * whole point of the endpoint is that the user has not filled a form.
+ */
+export function parseInterpretInput(
+  raw: Record<string, unknown>,
+): Parsed<{
+  description: string;
+  scope: 'general' | 'area';
+  setting?: 'indoor' | 'outdoor';
+  answers?: ConditionAnswer[];
+}> {
+  const { description, scope } = raw;
+
+  if (typeof description !== 'string' || !description.trim()) {
+    return fail('description must be a non-empty string');
+  }
+  if (description.length > MAX_DESCRIPTION_CHARS) {
+    return fail(`description must be at most ${MAX_DESCRIPTION_CHARS} characters`);
+  }
+
+  const scopeError = checkEnum(scope, ['general', 'area'], 'scope', true);
+  if (scopeError) return fail(scopeError);
+
+  const settingError = checkEnum(raw.setting, ['indoor', 'outdoor'], 'setting', false);
+  if (settingError) return fail(settingError);
+
+  let answers: ConditionAnswer[] | undefined;
+  if (raw.answers !== undefined) {
+    if (!Array.isArray(raw.answers)) return fail('answers must be an array');
+    if (raw.answers.length > MAX_ANSWERS) {
+      return fail(`answers must contain at most ${MAX_ANSWERS} entries`);
+    }
+    answers = [];
+    for (const entry of raw.answers) {
+      if (!isPlainObject(entry)) return fail('answers entries must be objects');
+      const { questionId, answer } = entry;
+      if (typeof questionId !== 'string' || !questionId.trim()) {
+        return fail('answers[].questionId must be a non-empty string');
+      }
+      if (typeof answer !== 'string' || !answer.trim()) {
+        return fail('answers[].answer must be a non-empty string');
+      }
+      if (answer.length > 500) return fail('answers[].answer must be at most 500 characters');
+      answers.push({ questionId: questionId.trim(), answer: answer.trim() });
+    }
+  }
+
+  return ok({
+    description: description.trim(),
+    scope: scope as 'general' | 'area',
+    setting: raw.setting as 'indoor' | 'outdoor' | undefined,
+    answers,
+  });
+}
+
+/**
+ * Completeness checks for model-produced drafts, used by the interpret
+ * normalizer. Deliberately the SAME validators the API applies to
+ * client-supplied input, so a `resolved` outcome provably means "this can be
+ * passed straight to identify/suggest" rather than merely being asserted.
+ */
+export function validatedConditionsOrNull(draft: unknown): LocalConditions | null {
+  const parsed = parseConditions(draft);
+  return parsed.ok && parsed.value ? parsed.value : null;
+}
+
+export function validatedPlacementOrNull(
+  draft: unknown,
+  setting?: 'indoor' | 'outdoor',
+): SuggestPlacement | null {
+  const parsed = parsePlacement(draft, setting);
+  if (!parsed.ok || !parsed.value) return null;
+
+  // parsePlacement accepts a branch with only optional fields set; for interpret
+  // we additionally require the fields later calls actually rely on.
+  const { indoor, outdoor } = parsed.value;
+  if (indoor && (indoor.directSunHours === undefined || !indoor.windowDistance)) return null;
+  if (outdoor && outdoor.directSunHours === undefined) return null;
+  return parsed.value;
 }
 
 /** Resolves the effective setting from conditions, falling back to placement. */

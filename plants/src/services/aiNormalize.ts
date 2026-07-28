@@ -32,7 +32,10 @@ import {
   HumiditySpec,
   IdentifyOutcome,
   IdentifyResponse,
+  InterpretLocationResponse,
   Lifecycle,
+  LocalConditions,
+  LocationScope,
   Match,
   MinPotSpec,
   OverwinteringSpec,
@@ -41,6 +44,7 @@ import {
   PlantProfile,
   PlantType,
   PruningSpec,
+  RefinementQuestion,
   SafetySpec,
   Season,
   Setting,
@@ -51,6 +55,7 @@ import {
   SoilTexture,
   SpreadHabit,
   SuggestConstraints,
+  SuggestPlacement,
   SuggestOutcome,
   SuggestResponse,
   SunSpec,
@@ -815,5 +820,250 @@ export function normalizePlantProfile(raw: unknown, setting?: Setting): PlantPro
   };
 }
 
+// ═════════════════ F5 — interpret free-text location ═════════════════════════
+
+const SETTINGS = ['indoor', 'outdoor'] as const;
+const HEMISPHERES = ['northern', 'southern'] as const;
+const ZONE_SYSTEMS = ['USDA', 'RHS', 'other'] as const;
+const WIND_EXPOSURE = ['sheltered', 'normal', 'windy'] as const;
+const PH_WITH_UNKNOWN = ['acidic', 'neutral', 'alkaline', 'unknown'] as const;
+const WINDOW_DISTANCES = ['windowsill', 'within_1m', '1_to_3m', 'over_3m'] as const;
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
+const TEMP_REGIMES = ['heated', 'cool', 'unheated'] as const;
+const ANSWER_TYPES = ['text', 'single_choice', 'number'] as const;
+const CONFIDENCES = ['high', 'medium', 'low'] as const;
+
+/** Onboarding must not become an interrogation. */
+const MAX_QUESTIONS = 3;
+
+/** Assigns only when the value is non-null, keeping optional fields truly absent. */
+function put(target: Record<string, unknown>, key: string, value: unknown): void {
+  if (value !== null && value !== undefined) target[key] = value;
+}
+
+/**
+ * Converts the model's flat, nullable-everything view into a draft
+ * LocalConditions. Returns a loose object because completeness is decided by the
+ * request validator, not here.
+ */
+function draftConditions(raw: unknown, setting: Setting): Record<string, unknown> | null {
+  if (!isObj(raw)) return null;
+  const draft: Record<string, unknown> = { setting };
+
+  put(draft, 'regionName', toStrOrNull(raw.regionName));
+  put(draft, 'hemisphere', pickEnumOrNull(raw.hemisphere, HEMISPHERES));
+
+  if (setting === 'indoor') {
+    const src = isObj(raw.indoor) ? raw.indoor : {};
+    const level = pickEnumOrNull(src.humidityLevel, HUMIDITY_LEVELS);
+    // Without a humidity level there is no valid indoor branch to build; return
+    // the draft as-is and let the validator report the gap.
+    if (!level) return draft;
+
+    const humidity: Record<string, unknown> = { level };
+    put(humidity, 'percent', optionalNum(src.humidityPercent, 0, 100));
+
+    const indoor: Record<string, unknown> = { humidity };
+    put(indoor, 'temperatureRegime', pickEnumOrNull(src.temperatureRegime, TEMP_REGIMES));
+    draft.indoor = indoor;
+    return draft;
+  }
+
+  const src = isObj(raw.outdoor) ? raw.outdoor : {};
+  const outdoor: Record<string, unknown> = {};
+
+  // climateZone needs both halves to exist at all.
+  const system = pickEnumOrNull(src.climateZoneSystem, ZONE_SYSTEMS);
+  const zone = toStrOrNull(src.climateZone);
+  if (system && zone) outdoor.climateZone = { system, zone: zone.slice(0, 8) };
+
+  put(outdoor, 'windExposure', pickEnumOrNull(src.windExposure, WIND_EXPOSURE));
+  put(outdoor, 'soilTexture', pickEnumOrNull(src.soilTexture, SOIL_TEXTURES));
+  put(outdoor, 'soilPh', pickEnumOrNull(src.soilPh, PH_WITH_UNKNOWN));
+  put(outdoor, 'drainage', pickEnumOrNull(src.drainage, DRAINAGE));
+  put(outdoor, 'floodsSeasonally', toBoolOrNull(src.floodsSeasonally));
+  put(outdoor, 'coastal', toBoolOrNull(src.coastal));
+  put(outdoor, 'winterMinC', optionalNum(src.winterMinC, -70, 40));
+  put(outdoor, 'summerMaxC', optionalNum(src.summerMaxC, -20, 60));
+
+  draft.outdoor = outdoor;
+  return draft;
+}
+
+/** Same treatment for SuggestPlacement. */
+function draftPlacement(raw: unknown, setting: Setting): Record<string, unknown> | null {
+  if (!isObj(raw)) return null;
+
+  if (setting === 'indoor') {
+    const src = isObj(raw.indoor) ? raw.indoor : {};
+    const indoor: Record<string, unknown> = {};
+    put(indoor, 'windowDistance', pickEnumOrNull(src.windowDistance, WINDOW_DISTANCES));
+    put(indoor, 'directSunHours', optionalNum(src.directSunHours, 0, 24));
+    put(indoor, 'windowDirection', pickEnumOrNull(src.windowDirection, COMPASS));
+    const level = pickEnumOrNull(src.humidityLevel, HUMIDITY_LEVELS);
+    if (level) {
+      const humidity: Record<string, unknown> = { level };
+      put(humidity, 'percent', optionalNum(src.humidityPercent, 0, 100));
+      indoor.humidityOverride = humidity;
+    }
+    return { indoor };
+  }
+
+  const src = isObj(raw.outdoor) ? raw.outdoor : {};
+  const outdoor: Record<string, unknown> = {};
+  put(outdoor, 'directSunHours', optionalNum(src.directSunHours, 0, 24));
+  put(outdoor, 'sunDirection', pickEnumOrNull(src.sunDirection, COMPASS));
+  put(outdoor, 'windOverride', pickEnumOrNull(src.windOverride, WIND_EXPOSURE));
+  const offsetDirection = pickEnumOrNull(src.temperatureOffsetDirection, ['warmer', 'colder'] as const);
+  if (offsetDirection) {
+    const offset: Record<string, unknown> = { direction: offsetDirection };
+    put(offset, 'approxC', optionalNum(src.temperatureOffsetC, 0, 30));
+    outdoor.temperatureOffset = offset;
+  }
+  put(outdoor, 'availableWidthCm', optionalNum(src.availableWidthCm, 1, 100_000));
+  put(outdoor, 'availableHeightCm', optionalNum(src.availableHeightCm, 1, 100_000));
+  return { outdoor };
+}
+
+function normalizeQuestions(raw: unknown): RefinementQuestion[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RefinementQuestion[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of raw) {
+    if (!isObj(entry)) continue;
+    const question = toStr(entry.question).trim();
+    if (!question) continue;
+
+    const answerType = pickEnum(entry.answerType, ANSWER_TYPES, 'text');
+    const rawOptions = Array.isArray(entry.options) ? entry.options : [];
+    const options =
+      answerType === 'single_choice'
+        ? rawOptions
+            .filter(isObj)
+            .map((o) => ({ value: toStr(o.value).trim(), label: toStr(o.label).trim() }))
+            .filter((o) => o.value && o.label)
+            .slice(0, 6)
+        : []; // options are meaningless for text/number input
+
+    // A choice question with no usable options would render as a dead end.
+    if (answerType === 'single_choice' && options.length < 2) continue;
+
+    const id = toStr(entry.id).trim() || `q${out.length + 1}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    out.push({
+      id,
+      question,
+      why: toStrOrNull(entry.why),
+      answerType,
+      options,
+      targetField: toStr(entry.targetField).trim(),
+    });
+    if (out.length >= MAX_QUESTIONS) break;
+  }
+  return out;
+}
+
+/**
+ * Last-resort question when the result is incomplete and the model asked
+ * nothing. English-only by necessity — clients supporting several locales should
+ * prefer their own copy keyed on `targetField`, which is exactly why that field
+ * exists. This should be rare; the prompt always asks.
+ */
+function fallbackQuestion(scope: LocationScope, setting: Setting): RefinementQuestion {
+  if (scope === 'general' && setting === 'outdoor') {
+    return {
+      id: 'region',
+      question: 'Roughly which area do you live in? A region or the nearest town is enough.',
+      why: 'It determines winter hardiness, which decides what survives outdoors.',
+      answerType: 'text',
+      options: [],
+      targetField: 'conditions.outdoor.climateZone',
+    };
+  }
+  if (scope === 'general') {
+    return {
+      id: 'humidity',
+      question: 'How humid is your home, generally?',
+      why: 'Dry indoor air rules out some plants entirely.',
+      answerType: 'single_choice',
+      options: [
+        { value: 'dry', label: 'Dry' },
+        { value: 'average', label: 'Average' },
+        { value: 'humid', label: 'Humid' },
+      ],
+      targetField: 'conditions.indoor.humidity',
+    };
+  }
+  return {
+    id: 'sun_hours',
+    question: 'Roughly how many hours of direct sun does this spot get on a clear day?',
+    why: 'Light is the strongest single factor in what will thrive there.',
+    answerType: 'number',
+    options: [],
+    targetField:
+      setting === 'indoor' ? 'placement.indoor.directSunHours' : 'placement.outdoor.directSunHours',
+  };
+}
+
+export interface InterpretContext {
+  scope: LocationScope;
+  /** Client hint, used only when the model gives no usable setting. */
+  settingHint?: Setting;
+  /** For scope 'area': lets an absent setting fall back to the general one. */
+  generalSetting?: Setting;
+}
+
+/**
+ * Normalizes the interpret response.
+ *
+ * `outcome` is decided by **completeness, not by the model**: the draft is run
+ * through the same validator the API applies to client-supplied input, so
+ * `resolved` provably means "you can pass this straight to identify/suggest".
+ * A consequence worth keeping: if the result is already complete, any questions
+ * the model asked anyway are discarded — the user is never asked something
+ * non-blocking.
+ */
+export function normalizeInterpretResponse(
+  raw: unknown,
+  ctx: InterpretContext,
+  validateConditions: (draft: unknown) => LocalConditions | null,
+  validatePlacement: (draft: unknown, setting?: Setting) => SuggestPlacement | null,
+): InterpretLocationResponse {
+  const src = isObj(raw) ? raw : {};
+
+  const setting =
+    pickEnumOrNull(src.setting, SETTINGS) ?? ctx.settingHint ?? ctx.generalSetting ?? 'outdoor';
+
+  const conditionsDraft = draftConditions(src.conditions, setting);
+  const placementDraft = draftPlacement(src.placement, setting);
+
+  const conditions = conditionsDraft ? validateConditions(conditionsDraft) : null;
+  const placement = placementDraft ? validatePlacement(placementDraft, setting) : null;
+
+  // Only the scope's primary output decides completeness; the other is a bonus.
+  const primary = ctx.scope === 'general' ? conditions : placement;
+  const resolved = primary !== null;
+
+  let questions = resolved ? [] : normalizeQuestions(src.questions);
+  if (!resolved && questions.length === 0) {
+    questions = [fallbackQuestion(ctx.scope, setting)];
+  }
+
+  return {
+    schemaVersion: 4,
+    outcome: resolved ? 'resolved' : 'needs_refinement',
+    conditions,
+    placement,
+    setting,
+    confidence: pickEnum(src.confidence, CONFIDENCES, 'medium'),
+    interpretation: toStr(src.interpretation),
+    assumptions: toStrArray(src.assumptions, 6),
+    questions,
+  };
+}
+
 /** Exported for tests that need the derived-band rule directly. */
-export { certaintyBand, matchBand, hardinessApplies };
+export { certaintyBand, matchBand, hardinessApplies, MAX_QUESTIONS };

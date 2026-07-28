@@ -10,7 +10,7 @@ Companion documents:
 
 | Document | What it covers |
 |---|---|
-| [`AI_API.md`](./AI_API.md) | **Full AI contract (v4).** Read it before implementing identify / suggest / plant-profile / care-plan. |
+| [`AI_API.md`](./AI_API.md) | **Full AI contract (v4).** Read it before implementing identify / suggest / plant-profile / interpret-location / care-plan. |
 | [`AI_V4_DESIGN.md`](./AI_V4_DESIGN.md) | Why the AI schema looks the way it does; rejected alternatives; deferred work. |
 | [`../../docs/USERS_API.md`](../../docs/USERS_API.md) | The future shared auth service (not deployed — see §3.5). |
 
@@ -364,6 +364,7 @@ Full contract in [`AI_API.md`](./AI_API.md) — read it before implementing. Sum
 | `POST /v2/ai/identify` | Identify a plant the user **has** (photo / text / voice transcript) |
 | `POST /v2/ai/suggest` | Recommend plants for a spot the user **wants** to fill |
 | `POST /v2/ai/plant-profile` | **Full** care data for one chosen plant |
+| `POST /v2/ai/interpret-location` | Free-text description → structured `conditions` / `placement` |
 | `POST /v2/ai/care-plan` | Turn one plant into a ready-to-insert reminder schedule |
 
 ### The two-phase shape — plan your screens around this
@@ -386,7 +387,7 @@ quota. List results are per-request; don't cache them.
 
 ### What matters most for the client
 
-- **All four endpoints share one daily quota** (default 20/user/day). `429` carries
+- **All five endpoints share one daily quota** (default 20/user/day). `429` carries
   `used` and `limit`. Validation errors (400) never consume quota.
 - **`outcome` is not an error.** `identify` can return `"uncertain"` or
   `"no_plant_detected"`, and `suggest` can return `"no_matches"` — all with HTTP
@@ -399,9 +400,20 @@ quota. List results are per-request; don't cache them.
   is the user's upload time and mobile data. Send JPEG. A photo that doesn't decode
   returns `400 "Could not decode image: ..."` and costs no quota.
 - **Send `conditions` whenever you have it** — still the single biggest quality
-  lever. Indoor + humidity, or outdoor + climate zone + wind (plus optional soil
-  texture, pH, drainage, seasonal flooding, coastal). Without it the model cannot
-  judge hardiness and `hardiness` comes back `null`. Collect it once in onboarding.
+  lever. Without it the model cannot judge hardiness and `hardiness` comes back
+  `null`.
+- **Don't build a form for `conditions`.** `POST /v2/ai/interpret-location` turns
+  one text field into it: *"Kaszuby"*, *"coastal California"*, *"winter min -5C"*
+  or *"sunny, windy, east-south slope"*. It answers `resolved` with a ready-to-use
+  object, or `needs_refinement` with **at most 3** follow-up questions (usually
+  one — the region, which is worth more than temperatures). A `resolved` result is
+  validated server-side against the same rules the other endpoints apply, so it
+  can be passed straight through. Use `scope: "area"` per spot, describing the
+  *difference* ("shady, less wind than the rest") and passing the saved general
+  conditions as `generalConditions`.
+- **Show `interpretation` + `assumptions` and let the user correct them.** An
+  inferred climate zone drives hardiness advice, so a wrong guess is worth catching
+  before it reaches plant recommendations.
 - **Everything is structured now — the v3 prose fields are gone.** `headline` (one
   line per card) and the profile's `summary` are the only free text. Icons, filters
   and reminders all come from enums.
@@ -461,7 +473,13 @@ identical.
 - [ ] Handle `403 Not entitled` even though enforcement is currently off.
 
 **AI**
-- [ ] Collect `conditions` in onboarding; persist and attach to every AI call.
+- [ ] Onboarding uses `interpret-location` (one text field), not a conditions form.
+- [ ] Refinement round: render `questions`, resend `description` **plus** `answers`
+      (the call is stateless), then persist the resolved `conditions`.
+- [ ] `interpretation` / `assumptions` shown for confirmation and editable.
+- [ ] Multi-locale clients key their own question copy on `targetField` — the
+      server's rare fallback question is English.
+- [ ] Persist and attach `conditions` to every AI call.
 - [ ] Two-phase flow: list → `plant-profile` on tap, not a profile per card.
 - [ ] Profile cache keyed on `botanicalName + setting + zone`.
 - [ ] `outcome` handled as a 200 state: `uncertain` / `no_plant_detected` /

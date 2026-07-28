@@ -178,7 +178,9 @@ describe('parsePlacement', () => {
   it('requires the mandatory fields of each branch', () => {
     expect(parsePlacement({ indoor: { directSunHours: 4 } }, 'indoor').ok).toBe(false);
     expect(parsePlacement({ indoor: { windowDistance: 'windowsill' } }, 'indoor').ok).toBe(false);
-    expect(parsePlacement({ outdoor: { directSunHours: 6 } }, 'outdoor').ok).toBe(false);
+    // sunDirection is optional — plenty of users don't know their aspect, and
+    // directSunHours already carries most of the signal.
+    expect(parsePlacement({ outdoor: { directSunHours: 6 } }, 'outdoor').ok).toBe(true);
     expect(parsePlacement({ outdoor: { sunDirection: 'S' } }, 'outdoor').ok).toBe(false);
   });
 

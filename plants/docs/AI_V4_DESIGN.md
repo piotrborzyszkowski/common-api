@@ -208,6 +208,47 @@ What cannot be repaired becomes `null`. **"Unknown" is a state the client render
 a fabricated hardiness verdict kills a plant.** This is also why an unknown value
 never triggers a hard-constraint drop — absence of data is not proof of violation.
 
+### 2.13 Free-text location interpretation (F5)
+
+`conditions` is the biggest quality lever in the API and also the least likely to
+be filled in: nobody completes a form asking for their USDA zone, wind exposure
+and soil texture. So the input is one text field, and the model does the work.
+
+Three decisions worth recording:
+
+- **`outcome: "resolved"` is verified, not asserted.** The draft is run through
+  the *same* `parseConditions` / `parsePlacement` used on client-supplied input.
+  That makes "resolved" mean something checkable — the object can be passed
+  straight into identify/suggest — instead of being the model's opinion. It also
+  means a model that claims success while omitting a climate zone is corrected
+  rather than believed.
+- **A complete result discards any questions the model asked anyway.** Onboarding
+  that interrogates the user is worse than onboarding that states an assumption,
+  so a question is only ever shown when it is genuinely blocking. Questions are
+  capped at three, and the prompt is told to prefer one.
+- **A place name is treated as more valuable than temperatures.** "Kaszuby"
+  yields rainfall pattern, humidity, season timing, likely soil and habitual wind;
+  "-18°C" yields one number. Hence `regionName` on `LocalConditions`, passed
+  verbatim to every later call, and a prompt that prefers asking for a region over
+  asking for temperatures. Temperatures are still accepted and converted, since
+  USDA zones *are* average annual extreme minima.
+
+`sunDirection` became optional as part of this: forcing a compass answer out of
+someone describing "a shady corner" is exactly the interrogation the endpoint
+exists to avoid, and `directSunHours` carries most of the signal.
+
+Indoor is handled by omission rather than by special cases — no wind, no zone, no
+soil, no flooding — with two exceptions that matter horticulturally: **light works
+exactly as outdoors** (a south-facing windowsill is a real measurement), and
+`temperatureRegime` distinguishes a heated room from an unheated conservatory,
+where winter cold reaches the plant despite being indoors.
+
+**Known product tension:** `LocalConditions.setting` is exclusive, but a user can
+own both a garden and houseplants. An area's setting may therefore differ from the
+general's, which means a client supporting both needs one general profile *per
+setting*. Flagged rather than solved; solving it properly means letting a user
+hold several named location profiles.
+
 ---
 
 ## 3. Fields added because they would otherwise force a migration
@@ -222,7 +263,8 @@ no plant-side counterpart, so the field could not be matched at all),
 `soil.waterloggingTolerance`, and on the request side `soilTexture`, `soilPh`,
 `drainage`, `floodsSeasonally`, `coastal`, `availableWidthCm/HeightCm`,
 `childSafeRequired`, `evergreenRequired`, `excludeRunners`, `maxSpreadCm`,
-`preferredPlantTypes`.
+`preferredPlantTypes`; and from F5, `regionName`, `winterMinC`, `summerMaxC` and
+`indoor.temperatureRegime`.
 
 On "don't change the live schema later": additive **nullable** fields plus
 `schemaVersion` are already non-breaking for a client that ignores unknown keys.

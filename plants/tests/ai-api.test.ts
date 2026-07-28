@@ -84,6 +84,7 @@ const ALL_ENDPOINTS = [
   '/v2/ai/identify',
   '/v2/ai/suggest',
   '/v2/ai/plant-profile',
+  '/v2/ai/interpret-location',
   '/v2/ai/care-plan',
 ];
 
@@ -473,6 +474,181 @@ describe('POST /v2/ai/plant-profile (F4)', () => {
       .set('Authorization', `Bearer ${TOKEN}`)
       .send({ botanicalName: 'Lavandula angustifolia' });
     expect(res.status).toBe(429);
+  });
+});
+
+describe('POST /v2/ai/interpret-location (F5)', () => {
+  it('requires a non-empty description and a valid scope', async () => {
+    for (const body of [
+      {},
+      { scope: 'general' },
+      { description: '   ', scope: 'general' },
+      { description: 'kaszuby' }, // missing scope
+      { description: 'kaszuby', scope: 'planet' },
+      { description: 'x'.repeat(2001), scope: 'general' },
+    ]) {
+      const res = await request(app)
+        .post('/v2/ai/interpret-location')
+        .set('Authorization', `Bearer ${TOKEN}`)
+        .send(body);
+      expect(res.status).toBe(400);
+    }
+    expect(quotaMock).not.toHaveBeenCalled();
+  });
+
+  it('turns a bare region name into usable conditions', async () => {
+    const res = await request(app)
+      .post('/v2/ai/interpret-location')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ description: 'Kaszuby', scope: 'general' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.schemaVersion).toBe(4);
+    expect(res.body.outcome).toBe('resolved');
+    expect(res.body.questions).toEqual([]);
+    expect(res.body.conditions.setting).toBe('outdoor');
+    expect(res.body.conditions.outdoor.climateZone).toEqual({ system: 'USDA', zone: '6b' });
+    expect(res.body.conditions.regionName).toContain('Kaszuby');
+    expect(res.body.interpretation).toBeTruthy();
+  });
+
+  it('asks one question when the description has no geographic content', async () => {
+    const res = await request(app)
+      .post('/v2/ai/interpret-location')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ description: 'sunny, windy, east-south slope', scope: 'general' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.outcome).toBe('needs_refinement');
+    expect(res.body.conditions).toBeNull();
+    expect(res.body.questions).toHaveLength(1);
+    expect(res.body.questions[0].targetField).toBe('conditions.outdoor.climateZone');
+  });
+
+  it('accepts answers from a previous round', async () => {
+    const res = await request(app)
+      .post('/v2/ai/interpret-location')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({
+        description: 'sunny, windy, east-south slope',
+        scope: 'general',
+        answers: [{ questionId: 'region', answer: 'Kaszuby, Poland' }],
+      });
+    expect(res.status).toBe(200);
+    expect(res.body.outcome).toBe('resolved');
+  });
+
+  it('rejects malformed answers', async () => {
+    for (const answers of [
+      'nope',
+      [{ questionId: '', answer: 'x' }],
+      [{ questionId: 'region', answer: '' }],
+      [{ questionId: 'region', answer: 'x'.repeat(501) }],
+      Array.from({ length: 7 }, () => ({ questionId: 'q', answer: 'a' })),
+    ]) {
+      const res = await request(app)
+        .post('/v2/ai/interpret-location')
+        .set('Authorization', `Bearer ${TOKEN}`)
+        .send({ description: 'kaszuby', scope: 'general', answers });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it('produces indoor conditions with no wind or climate zone', async () => {
+    const res = await request(app)
+      .post('/v2/ai/interpret-location')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ description: 'a warm flat, dry air in winter', scope: 'general', setting: 'indoor' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.setting).toBe('indoor');
+    expect(res.body.conditions.outdoor).toBeUndefined();
+    expect(res.body.conditions.indoor.humidity.level).toBeTruthy();
+  });
+
+  it('interprets an area as the difference from the general conditions', async () => {
+    const res = await request(app)
+      .post('/v2/ai/interpret-location')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({
+        description: 'shady, usually less wind than the rest of the garden',
+        scope: 'area',
+        generalConditions: OUTDOOR,
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.outcome).toBe('resolved');
+    expect(res.body.placement.outdoor.directSunHours).toBe(2);
+    expect(res.body.placement.outdoor.windOverride).toBe('sheltered');
+    // Climate is inherited from the general, not restated per area.
+    expect(res.body.conditions).toBeNull();
+  });
+
+  it('keeps sunlight for an indoor area, where there is no wind', async () => {
+    const res = await request(app)
+      .post('/v2/ai/interpret-location')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ description: 'a shady spot a couple of metres from the window', scope: 'area' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.setting).toBe('indoor');
+    expect(res.body.placement.indoor.directSunHours).toBe(2);
+    expect(res.body.placement.indoor.windowDistance).toBe('1_to_3m');
+    expect(res.body.placement.outdoor).toBeUndefined();
+  });
+
+  it('rejects malformed generalConditions with a prefixed message', async () => {
+    const res = await request(app)
+      .post('/v2/ai/interpret-location')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({
+        description: 'shady corner',
+        scope: 'area',
+        generalConditions: { setting: 'greenhouse' },
+      });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('generalConditions');
+  });
+
+  it('maps refusal and upstream failure like the other endpoints', async () => {
+    setMockAiScript([{ kind: 'refusal' }]);
+    let res = await request(app)
+      .post('/v2/ai/interpret-location')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ description: 'kaszuby', scope: 'general' });
+    expect(res.status).toBe(422);
+
+    setMockAiScript([{ kind: 'error' }]);
+    res = await request(app)
+      .post('/v2/ai/interpret-location')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ description: 'kaszuby', scope: 'general' });
+    expect(res.status).toBe(502);
+  });
+
+  it('counts against the shared daily quota', async () => {
+    quotaMock.mockImplementation(async () => ({ allowed: false, used: 20, limit: 20 }));
+    const res = await request(app)
+      .post('/v2/ai/interpret-location')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ description: 'kaszuby', scope: 'general' });
+    expect(res.status).toBe(429);
+  });
+
+  it('round-trips its output into a suggest call', async () => {
+    // The contract that matters: a resolved result is directly reusable.
+    const interpreted = await request(app)
+      .post('/v2/ai/interpret-location')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ description: 'Kaszuby', scope: 'general' });
+    expect(interpreted.body.outcome).toBe('resolved');
+
+    const suggested = await request(app)
+      .post('/v2/ai/suggest')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ conditions: interpreted.body.conditions });
+    expect(suggested.status).toBe(200);
+    expect(suggested.body.schemaVersion).toBe(4);
   });
 });
 

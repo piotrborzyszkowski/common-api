@@ -317,6 +317,97 @@ export const PLANT_PROFILE_SCHEMA: Schema = strictObject({
   }),
 });
 
+// ─────────────────── F5 — interpret free-text location ───────────────────────
+
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
+const HUMIDITY_LEVELS = ['dry', 'average', 'humid'] as const;
+const WIND = ['sheltered', 'normal', 'windy'] as const;
+
+/**
+ * The model's view of LocalConditions. Every field is present and nullable
+ * (strict mode has no optional keys), and the normalizer converts this into the
+ * clean optional-field TS shape.
+ */
+const INTERPRETED_CONDITIONS_SCHEMA = strictObject(
+  {
+    regionName: nullableStr,
+    hemisphere: nullableEnumOf('northern', 'southern'),
+    indoor: strictObject(
+      {
+        humidityLevel: nullableEnumOf(...HUMIDITY_LEVELS),
+        humidityPercent: nullableNum,
+        temperatureRegime: nullableEnumOf('heated', 'cool', 'unheated'),
+      },
+      true,
+    ),
+    outdoor: strictObject(
+      {
+        climateZoneSystem: nullableEnumOf('USDA', 'RHS', 'other'),
+        climateZone: nullableStr,
+        winterMinC: nullableNum,
+        summerMaxC: nullableNum,
+        windExposure: nullableEnumOf(...WIND),
+        soilTexture: nullableEnumOf(...SOIL_TEXTURES),
+        soilPh: nullableEnumOf('acidic', 'neutral', 'alkaline', 'unknown'),
+        drainage: nullableEnumOf(...DRAINAGE),
+        floodsSeasonally: nullableBool,
+        coastal: nullableBool,
+      },
+      true,
+    ),
+  },
+  true,
+);
+
+/** The model's view of SuggestPlacement, same nullable-everything treatment. */
+const INTERPRETED_PLACEMENT_SCHEMA = strictObject(
+  {
+    indoor: strictObject(
+      {
+        windowDistance: nullableEnumOf('windowsill', 'within_1m', '1_to_3m', 'over_3m'),
+        directSunHours: nullableNum,
+        windowDirection: nullableEnumOf(...COMPASS),
+        humidityLevel: nullableEnumOf(...HUMIDITY_LEVELS),
+        humidityPercent: nullableNum,
+      },
+      true,
+    ),
+    outdoor: strictObject(
+      {
+        directSunHours: nullableNum,
+        sunDirection: nullableEnumOf(...COMPASS),
+        windOverride: nullableEnumOf(...WIND),
+        temperatureOffsetDirection: nullableEnumOf('warmer', 'colder'),
+        temperatureOffsetC: nullableNum,
+        availableWidthCm: nullableNum,
+        availableHeightCm: nullableNum,
+      },
+      true,
+    ),
+  },
+  true,
+);
+
+const REFINEMENT_QUESTION_SCHEMA = strictObject({
+  id: str,
+  question: str,
+  why: nullableStr,
+  answerType: enumOf('text', 'single_choice', 'number'),
+  options: arrayOf(strictObject({ value: str, label: str })),
+  targetField: str,
+});
+
+export const INTERPRET_LOCATION_SCHEMA: Schema = strictObject({
+  outcome: enumOf('resolved', 'needs_refinement'),
+  setting: nullableEnumOf('indoor', 'outdoor'),
+  confidence: enumOf('high', 'medium', 'low'),
+  interpretation: str,
+  assumptions: strArray,
+  conditions: INTERPRETED_CONDITIONS_SCHEMA,
+  placement: INTERPRETED_PLACEMENT_SCHEMA,
+  questions: arrayOf(REFINEMENT_QUESTION_SCHEMA),
+});
+
 // ─────────────────────────────── Care plan ───────────────────────────────────
 
 export const CARE_PLAN_SCHEMA: Schema = strictObject({

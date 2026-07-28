@@ -4,6 +4,7 @@
  *   POST /v2/ai/identify       — identify a plant the user HAS (photo/text/voice)
  *   POST /v2/ai/suggest        — recommend plants for an area ("want" mode)
  *   POST /v2/ai/plant-profile  — full care profile for one named plant
+ *   POST /v2/ai/interpret-location — free-text description → structured conditions
  *   POST /v2/ai/care-plan      — generate a reminder schedule for one plant
  *
  * All endpoints sit behind Cognito auth and a shared per-user daily quota (the
@@ -27,6 +28,7 @@ import {
   generateCarePlan,
   getPlantProfile,
   identifyPlant,
+  interpretLocation,
   suggestPlantsForArea,
 } from '../../services/aiService';
 import { loadAiConfig } from '../../config/ai';
@@ -34,6 +36,7 @@ import { logger } from '../../config/logger';
 import {
   parseConditions,
   parseConstraints,
+  parseInterpretInput,
   parsePlacement,
   parseProfileTarget,
 } from '../../llm/validation';
@@ -259,6 +262,37 @@ router.post('/plant-profile', async (req: Request, res: Response) => {
     return res.status(200).json(result);
   } catch (err) {
     return handleAiError(res, err, 'plant-profile');
+  }
+});
+
+// ──────────── F5 — POST /v2/ai/interpret-location ────────────
+
+router.post('/interpret-location', async (req: Request, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const parsed = parseInterpretInput(body);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+    const target = parsed.value!;
+
+    // For scope 'area' the caller may pass the already-known general conditions
+    // as the baseline the description is relative to.
+    const generalConditions = parseConditions(body.generalConditions);
+    if (!generalConditions.ok) {
+      return res.status(400).json({ error: `generalConditions: ${generalConditions.error}` });
+    }
+
+    if (!(await checkQuota(req, res))) return;
+
+    const result = await interpretLocation({
+      ...target,
+      generalConditions: generalConditions.value,
+      locale: str(body.locale) || 'en',
+    });
+
+    return res.status(200).json(result);
+  } catch (err) {
+    return handleAiError(res, err, 'interpret-location');
   }
 });
 
