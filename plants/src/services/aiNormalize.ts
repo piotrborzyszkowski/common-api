@@ -837,6 +837,7 @@ const HEMISPHERES = ['northern', 'southern'] as const;
 const ZONE_SYSTEMS = ['USDA', 'RHS', 'other'] as const;
 const WIND_EXPOSURE = ['sheltered', 'normal', 'windy'] as const;
 const PH_WITH_UNKNOWN = ['acidic', 'neutral', 'alkaline', 'unknown'] as const;
+const SLOPES = ['flat', 'gentle', 'steep'] as const;
 const WINDOW_DISTANCES = ['windowsill', 'within_1m', '1_to_3m', 'over_3m'] as const;
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 const TEMP_REGIMES = ['heated', 'cool', 'unheated'] as const;
@@ -891,6 +892,7 @@ function draftConditions(raw: unknown, setting: Setting): Record<string, unknown
   put(outdoor, 'soilTexture', pickEnumOrNull(src.soilTexture, SOIL_TEXTURES));
   put(outdoor, 'soilPh', pickEnumOrNull(src.soilPh, PH_WITH_UNKNOWN));
   put(outdoor, 'drainage', pickEnumOrNull(src.drainage, DRAINAGE));
+  put(outdoor, 'slope', pickEnumOrNull(src.slope, SLOPES));
   put(outdoor, 'floodsSeasonally', toBoolOrNull(src.floodsSeasonally));
   put(outdoor, 'coastal', toBoolOrNull(src.coastal));
   put(outdoor, 'winterMinC', optionalNum(src.winterMinC, -70, 40));
@@ -926,6 +928,10 @@ function draftPlacement(raw: unknown, setting: Setting): Record<string, unknown>
   put(outdoor, 'directSunHours', optionalNum(src.directSunHours, 0, 24));
   put(outdoor, 'sunDirection', pickEnumOrNull(src.sunDirection, COMPASS));
   put(outdoor, 'windOverride', pickEnumOrNull(src.windOverride, WIND_EXPOSURE));
+  put(outdoor, 'slopeOverride', pickEnumOrNull(src.slopeOverride, SLOPES));
+  put(outdoor, 'soilTextureOverride', pickEnumOrNull(src.soilTextureOverride, SOIL_TEXTURES));
+  put(outdoor, 'soilPhOverride', pickEnumOrNull(src.soilPhOverride, PH_WITH_UNKNOWN));
+  put(outdoor, 'drainageOverride', pickEnumOrNull(src.drainageOverride, DRAINAGE));
   const offsetDirection = pickEnumOrNull(src.temperatureOffsetDirection, ['warmer', 'colder'] as const);
   if (offsetDirection) {
     const offset: Record<string, unknown> = { direction: offsetDirection };

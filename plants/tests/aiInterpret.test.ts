@@ -53,6 +53,7 @@ function outdoorResolved(overrides: Record<string, unknown> = {}) {
         soilTexture: 'sandy',
         soilPh: 'acidic',
         drainage: 'free_draining',
+        slope: 'gentle',
         floodsSeasonally: false,
         coastal: true,
       },
@@ -82,6 +83,7 @@ describe('general outdoor interpretation', () => {
       soilTexture: 'sandy',
       soilPh: 'acidic',
       drainage: 'free_draining',
+      slope: 'gentle',
       floodsSeasonally: false,
       coastal: true,
       winterMinC: -18,
@@ -89,6 +91,24 @@ describe('general outdoor interpretation', () => {
     });
     // Nothing indoor-only leaks onto an outdoor result.
     expect(c.indoor).toBeUndefined();
+  });
+
+  it('drops an unusable slope value instead of passing it through', () => {
+    const raw = outdoorResolved();
+    at(raw, 'conditions', 'outdoor').slope = 'terraced'; // not in the enum
+    const res = normalize(raw, GENERAL);
+    // Still resolved — slope is optional, so a bad value costs the field, not
+    // the whole interpretation.
+    expect(res.outcome).toBe('resolved');
+    expect(res.conditions!.outdoor!.slope).toBeUndefined();
+  });
+
+  it('leaves slope absent when the model says nothing about terrain', () => {
+    const raw = outdoorResolved();
+    at(raw, 'conditions', 'outdoor').slope = null;
+    const res = normalize(raw, GENERAL);
+    expect(res.conditions!.outdoor!.slope).toBeUndefined();
+    expect('slope' in res.conditions!.outdoor!).toBe(false);
   });
 
   it('is incomplete without a climate zone, however much else is derived', () => {
@@ -255,6 +275,10 @@ describe('area interpretation — the difference from the general', () => {
           directSunHours: 2,
           sunDirection: null,
           windOverride: 'sheltered',
+          slopeOverride: null,
+          soilTextureOverride: null,
+          soilPhOverride: null,
+          drainageOverride: null,
           temperatureOffsetDirection: null,
           temperatureOffsetC: null,
           availableWidthCm: null,
@@ -276,6 +300,39 @@ describe('area interpretation — the difference from the general', () => {
     expect(res.placement!.outdoor).toEqual({ directSunHours: 2, windOverride: 'sheltered' });
     // sunDirection is optional precisely so this flow needs no extra question.
     expect(res.placement!.outdoor!.sunDirection).toBeUndefined();
+  });
+
+  it('carries terrain and soil that differ from the rest of the garden', () => {
+    // "a steep bank of heavy clay at the bottom of the garden" — the spot
+    // differs from the plot in terrain and soil, not in climate.
+    const raw = areaOutdoor();
+    const outdoor = at(raw, 'placement', 'outdoor');
+    outdoor.slopeOverride = 'steep';
+    outdoor.soilTextureOverride = 'clay';
+    outdoor.soilPhOverride = 'alkaline';
+    outdoor.drainageOverride = 'slow';
+
+    const res = normalize(raw, { ...AREA, generalSetting: 'outdoor' });
+
+    expect(res.outcome).toBe('resolved');
+    expect(res.placement!.outdoor).toEqual({
+      directSunHours: 2,
+      windOverride: 'sheltered',
+      slopeOverride: 'steep',
+      soilTextureOverride: 'clay',
+      soilPhOverride: 'alkaline',
+      drainageOverride: 'slow',
+    });
+    // The area layer carries only the difference; climate stays on the general.
+    expect(res.conditions).toBeNull();
+  });
+
+  it('omits spot terrain and soil that match the general conditions', () => {
+    const res = normalize(areaOutdoor(), { ...AREA, generalSetting: 'outdoor' });
+    const outdoor = res.placement!.outdoor!;
+    for (const key of ['slopeOverride', 'soilTextureOverride', 'soilPhOverride', 'drainageOverride']) {
+      expect(key in outdoor).toBe(false);
+    }
   });
 
   it('carries a microclimate offset for a frost pocket or suntrap', () => {

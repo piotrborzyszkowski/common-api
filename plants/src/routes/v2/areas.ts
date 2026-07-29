@@ -10,7 +10,7 @@ router.use(requireEntitlement('plants'));
 // POST /areas
 router.post('/', async (req: Request, res: Response) => {
   try {
-    const { name, description, location, soilType, phMin, phMax, lightCondition } = req.body;
+    const { name, description, location, soilType, slope, phMin, phMax, lightCondition } = req.body;
     if (!name) {
       return res.status(400).json({ error: 'name is required' });
     }
@@ -20,6 +20,7 @@ router.post('/', async (req: Request, res: Response) => {
       description,
       location,
       soilType,
+      slope,
       phMin,
       phMax,
       lightCondition,

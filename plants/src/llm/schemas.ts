@@ -61,6 +61,7 @@ function enumArray(...values: string[]): Schema {
 const SOIL_TEXTURES = ['sandy', 'loam', 'clay', 'chalky', 'peaty'] as const;
 const DRAINAGE = ['free_draining', 'average', 'slow', 'waterlogged'] as const;
 const PH_BANDS = ['acidic', 'neutral', 'alkaline'] as const;
+const SLOPES = ['flat', 'gentle', 'steep'] as const;
 const SEASONS = ['spring', 'summer', 'autumn', 'winter'] as const;
 const PLANT_TYPES = [
   'tree',
@@ -350,6 +351,7 @@ const INTERPRETED_CONDITIONS_SCHEMA = strictObject(
         soilTexture: nullableEnumOf(...SOIL_TEXTURES),
         soilPh: nullableEnumOf('acidic', 'neutral', 'alkaline', 'unknown'),
         drainage: nullableEnumOf(...DRAINAGE),
+        slope: nullableEnumOf(...SLOPES),
         floodsSeasonally: nullableBool,
         coastal: nullableBool,
       },
@@ -378,6 +380,10 @@ const INTERPRETED_PLACEMENT_SCHEMA = strictObject(
         directSunHours: nullableNum,
         sunDirection: nullableEnumOf(...COMPASS),
         windOverride: nullableEnumOf(...WIND),
+        slopeOverride: nullableEnumOf(...SLOPES),
+        soilTextureOverride: nullableEnumOf(...SOIL_TEXTURES),
+        soilPhOverride: nullableEnumOf('acidic', 'neutral', 'alkaline', 'unknown'),
+        drainageOverride: nullableEnumOf(...DRAINAGE),
         temperatureOffsetDirection: nullableEnumOf('warmer', 'colder'),
         temperatureOffsetC: nullableNum,
         availableWidthCm: nullableNum,

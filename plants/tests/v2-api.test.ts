@@ -124,6 +124,7 @@ describe('v2 Areas API', () => {
         name: 'Backyard Garden',
         description: 'Sunny backyard area',
         soilType: 'loamy',
+        slope: 'gentle',
         phMin: 6.0,
         phMax: 7.0,
         lightCondition: 'full sun',
@@ -133,6 +134,10 @@ describe('v2 Areas API', () => {
     expect(res.body.areaId).toBeDefined();
     expect(res.body.name).toBe('Backyard Garden');
     expect(res.body.userId).toBe('user-001');
+    // Terrain is stored alongside soil so a saved area can be replayed into
+    // the AI endpoints without the client re-asking for it.
+    expect(res.body.soilType).toBe('loamy');
+    expect(res.body.slope).toBe('gentle');
     areaId = res.body.areaId;
   });
 
@@ -177,10 +182,13 @@ describe('v2 Areas API', () => {
     const res = await request(app)
       .patch(`/v2/areas/${areaId}`)
       .set('Authorization', `Bearer ${USER_1_TOKEN}`)
-      .send({ name: 'Updated Garden' });
+      .send({ name: 'Updated Garden', slope: 'steep' });
 
     expect(res.status).toBe(200);
     expect(res.body.name).toBe('Updated Garden');
+    // slope is on the update allowlist — without that entry the field would be
+    // silently discarded on every edit.
+    expect(res.body.slope).toBe('steep');
   });
 
   it('POST /v2/areas/:areaId/archive archives area', async () => {

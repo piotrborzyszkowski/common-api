@@ -65,6 +65,9 @@ export interface AreaItem {
   description?: string;
   location?: string;
   soilType?: string;
+  /** Terrain: "flat" | "gentle" | "steep" — the same vocabulary as the AI
+   *  contract's Slope, so a stored area can be replayed into /v2/ai/* directly. */
+  slope?: string;
   phMin?: number;
   phMax?: number;
   lightCondition?: string;
@@ -121,7 +124,12 @@ export async function listAreas(userId: string, includeArchived = false): Promis
 export async function updateArea(
   userId: string,
   areaId: string,
-  updates: Partial<Pick<AreaItem, 'name' | 'description' | 'location' | 'soilType' | 'phMin' | 'phMax' | 'lightCondition'>>,
+  updates: Partial<
+    Pick<
+      AreaItem,
+      'name' | 'description' | 'location' | 'soilType' | 'slope' | 'phMin' | 'phMax' | 'lightCondition'
+    >
+  >,
 ): Promise<AreaItem | null> {
   const existing = await getArea(userId, areaId);
   if (!existing) return null;
@@ -130,7 +138,16 @@ export async function updateArea(
   const names: Record<string, string> = { '#updatedAt': 'updatedAt' };
   const values: Record<string, unknown> = { ':updatedAt': new Date().toISOString() };
 
-  const allowedFields = ['name', 'description', 'location', 'soilType', 'phMin', 'phMax', 'lightCondition'];
+  const allowedFields = [
+    'name',
+    'description',
+    'location',
+    'soilType',
+    'slope',
+    'phMin',
+    'phMax',
+    'lightCondition',
+  ];
   for (const field of allowedFields) {
     if ((updates as Record<string, unknown>)[field] !== undefined) {
       expressions.push(`#${field} = :${field}`);

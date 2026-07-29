@@ -163,6 +163,7 @@ interface LocalConditions {
     soilTexture?: "sandy" | "loam" | "clay" | "chalky" | "peaty";
     soilPh?: "acidic" | "neutral" | "alkaline" | "unknown";
     drainage?: "free_draining" | "average" | "slow" | "waterlogged";
+    slope?: "flat" | "gentle" | "steep";      // terrain of the plot as a whole
     floodsSeasonally?: boolean;               // winter waterlogging ≠ permanent bog
     coastal?: boolean;                        // salt spray
     winterMinC?: number;                      // typical annual extreme minimum, °C
@@ -186,6 +187,16 @@ Notes on the vocabulary:
   because an area has a texture and a pot has a mix.
 - **`drainage` and moisture are separate axes.** "Moist but well-drained" is a
   normal requirement, which is only expressible with two fields.
+- **`slope` is terrain, not drainage and not aspect** — three axes a single
+  phrase like "south-facing bank" carries at once. Slope is the *cause*
+  (`gentle`/`steep` ground sheds water and dries from the top down, `flat` holds
+  it where it falls), `drainage` is the *effect* and can contradict it (a steep
+  clay bank is still slow-draining once water gets in), and aspect is
+  `placement.outdoor.sunDirection`. Send all three when you know them; an
+  explicit `drainage` always wins over what the slope implies. Steep ground also
+  drives advice the other fields cannot: erosion, and the fact that watering,
+  mowing and replanting up there are jobs nobody keeps doing.
+  **Omit it rather than guessing `"flat"`** — unknown terrain is not level ground.
 - **`soilPh` accepts `"unknown"`** — most users have never tested. Send it rather
   than omitting the field if you asked and they didn't know.
 - **`regionName` is worth more than the zone.** A named region carries rainfall
@@ -220,6 +231,11 @@ interface SuggestPlacement {
     directSunHours: number;                                             // REQUIRED, 0-24
     sunDirection?: "N"|"NE"|"E"|"SE"|"S"|"SW"|"W"|"NW";                 // optional
     windOverride?: "sheltered" | "normal" | "windy";
+    // Terrain and soil of THIS spot, when they differ from the garden as a whole
+    slopeOverride?: "flat" | "gentle" | "steep";
+    soilTextureOverride?: "sandy" | "loam" | "clay" | "chalky" | "peaty";
+    soilPhOverride?: "acidic" | "neutral" | "alkaline" | "unknown";
+    drainageOverride?: "free_draining" | "average" | "slow" | "waterlogged";
     temperatureOffset?: { direction: "warmer"|"colder"; approxC?: number };  // 0-30
     availableWidthCm?: number;                                          // real space check
     availableHeightCm?: number;
@@ -232,8 +248,18 @@ Both branches, neither branch, or a branch contradicting `conditions.setting` �
 whole request (so an outdoor placement alone still unlocks `hardiness`).
 
 Spot data always overrides the general values: `humidityOverride` beats house
-humidity, `windOverride` beats general exposure, `temperatureOffset` shifts the
-effective zone.
+humidity, `windOverride` beats general exposure, `slopeOverride` /
+`soilTextureOverride` / `soilPhOverride` / `drainageOverride` beat the garden's
+terrain and soil, `temperatureOffset` shifts the effective zone.
+
+Soil and terrain are the two general fields that most often vary *within* one
+garden — a raised bed of imported topsoil, the clay end of a border, an
+ericaceous bed, the dry bank above the path, the one flat terrace on a hillside.
+Send an override only for what actually differs; anything you omit is inherited
+from `conditions`, which is cheaper and less likely to drift out of sync.
+`soilPhOverride` earns its place because pH is the one soil fact that drives a
+hard exclusion (acid-only plants die in lime), so a per-bed value changes which
+plants come back, not just the wording.
 
 `sunDirection` is optional because plenty of users don't know their aspect and
 `directSunHours` already carries most of the signal — but send it when you have
@@ -628,7 +654,7 @@ curl -X POST "https://<api-host>/plants/v2/ai/suggest" \
       "setting": "outdoor",
       "outdoor": {
         "climateZone": { "system": "USDA", "zone": "7b" },
-        "windExposure": "windy", "soilTexture": "clay",
+        "windExposure": "windy", "soilTexture": "clay", "slope": "flat",
         "soilPh": "alkaline", "drainage": "slow", "floodsSeasonally": true
       },
       "hemisphere": "northern"
@@ -636,6 +662,7 @@ curl -X POST "https://<api-host>/plants/v2/ai/suggest" \
     "placement": {
       "outdoor": {
         "directSunHours": 6, "sunDirection": "SW", "windOverride": "sheltered",
+        "slopeOverride": "gentle", "drainageOverride": "free_draining",
         "temperatureOffset": { "direction": "warmer", "approxC": 2 },
         "availableWidthCm": 200, "availableHeightCm": 180
       }
@@ -861,8 +888,9 @@ tried to ask are **discarded**. The user is never asked something non-blocking.
 |---|---|
 | `"Kaszuby"` | `regionName: "Kaszuby, northern Poland"`, USDA 6b, `winterMinC: -18`, humid continental, `windExposure: "windy"` — `confidence: "high"` |
 | `"winter min -5C, summer avg 20C, max 30C"` | USDA ~9a from the temperatures (zones *are* average annual extreme minima), `winterMinC: -5`, `summerMaxC: 30` — `confidence: "medium"`, because a bare number says nothing about rainfall or season length |
-| `"sunny, windy, east-south slope"` | `windExposure: "windy"`, `sunDirection: "SE"`, `drainage: "free_draining"` (slopes shed water) — but **no climate zone**, so `needs_refinement` with one question asking for the region |
+| `"sunny, windy, east-south slope"` | `windExposure: "windy"`, `slope: "gentle"`, `sunDirection: "SE"`, `drainage: "free_draining"` (slopes shed water) — one phrase, three axes — but **no climate zone**, so `needs_refinement` with one question asking for the region |
 | `"shady, usually less wind than general"` (scope `area`) | `directSunHours: 2`, `windOverride: "sheltered"`. No aspect is invented and none is asked for |
+| `"steep bank at the bottom of the garden, heavy clay"` (scope `area`) | `slopeOverride: "steep"`, `soilTextureOverride: "clay"`. Terrain and soil that differ from the garden land on `placement`, not `conditions` |
 
 **Encourage a place name.** A region is worth more than temperatures: it carries
 rainfall pattern, humidity, season timing and local pests. Prompting with *"a
@@ -872,7 +900,7 @@ region or nearest town is enough"* gets `confidence: "high"` in one round.
 
 Indoors is genuinely different, and the endpoint enforces it:
 
-- **No wind, no climate zone, no soil, no flooding, no coastal flag.** Indoor
+- **No wind, no climate zone, no soil, no terrain, no flooding, no coastal flag.** Indoor
   temperature is artificial, so the whole `outdoor` branch stays `null` even if
   the description mentions the region.
 - **Sunlight still applies exactly as outdoors.** *"Bright south-facing

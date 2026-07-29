@@ -85,6 +85,13 @@ function humidityText(h: { level: string; percent?: number }): string {
   return h.percent !== undefined ? `${h.level} (${h.percent}%)` : h.level;
 }
 
+/** "gentle" alone reads as a hedge; spell out what the enum value means. */
+function slopeText(slope: string): string {
+  if (slope === 'flat') return 'flat, level ground';
+  if (slope === 'gentle') return 'gentle slope';
+  return 'steep slope';
+}
+
 /** Compact lines for the general setting; absent data is simply omitted. */
 export function buildConditionsLines(conditions?: LocalConditions): string[] {
   if (!conditions) return [];
@@ -107,6 +114,7 @@ export function buildConditionsLines(conditions?: LocalConditions): string[] {
     lines.push(`General wind exposure: ${o.windExposure}`);
     if (o.winterMinC !== undefined) lines.push(`Typical winter minimum: ${o.winterMinC}°C`);
     if (o.summerMaxC !== undefined) lines.push(`Typical summer maximum: ${o.summerMaxC}°C`);
+    if (o.slope) lines.push(`Terrain: ${slopeText(o.slope)}`);
     if (o.soilTexture) lines.push(`Soil texture: ${o.soilTexture}`);
     if (o.soilPh && o.soilPh !== 'unknown') lines.push(`Soil pH: ${o.soilPh}`);
     if (o.drainage) lines.push(`Drainage: ${o.drainage}`);
@@ -139,6 +147,16 @@ export function buildPlacementLines(placement?: SuggestPlacement): string[] {
       `Spot: ${p.directSunHours}h direct sun${p.sunDirection ? `, faces ${p.sunDirection}` : ''}`,
     );
     if (p.windOverride) lines.push(`Spot wind (overrides general): ${p.windOverride}`);
+    if (p.slopeOverride) lines.push(`Spot terrain (overrides general): ${slopeText(p.slopeOverride)}`);
+    if (p.soilTextureOverride) {
+      lines.push(`Spot soil texture (overrides general): ${p.soilTextureOverride}`);
+    }
+    if (p.soilPhOverride && p.soilPhOverride !== 'unknown') {
+      lines.push(`Spot soil pH (overrides general): ${p.soilPhOverride}`);
+    }
+    if (p.drainageOverride) {
+      lines.push(`Spot drainage (overrides general): ${p.drainageOverride}`);
+    }
     if (p.temperatureOffset) {
       const { direction, approxC } = p.temperatureOffset;
       lines.push(
@@ -236,12 +254,17 @@ Distinctness — this is as important as fit:
 - Prefer breadth: something structural, something flowering, something low, rather than five variations on one theme.
 
 Location reasoning:
-- Spot data overrides general conditions: spot humidity beats house humidity, wind override beats general exposure, microclimate offset shifts the effective zone.
+- Spot data overrides general conditions: spot humidity beats house humidity, wind override beats general exposure, spot terrain/soil/drainage beat the general garden's, microclimate offset shifts the effective zone.
 - \`sunDirection\` + \`directSunHours\` together define real light. N-facing 2h is not S-facing 2h. Reason from aspect AND hemisphere — south-facing is the sunny side only in the northern hemisphere.
 - Windy site → avoid tall, brittle or large-leaved plants; prefer \`windTolerance\` exposure_tolerant and mention staking in \`headline\`.
 - Waterlogging or seasonal flooding stated → only plants whose \`waterloggingTolerance\` matches. Most plants rot; bog/marginal plants (willow, iris, astilbe, cornus) do not.
 - Coastal → salt-tolerant only.
 - Stated soil texture/pH → respect them. Never recommend an acid-only plant for alkaline soil; suggest a container with ericaceous mix instead and say so.
+- Terrain changes the site even when sun, wind and soil are identical:
+  - Sloping ground sheds water, so the effective drainage is freer and the top of the slope dries first — favour drought-tolerant, deep-rooted plants there and put the moisture-lovers at the bottom.
+  - A STEEP slope also erodes and is awkward to reach: prefer permanent, self-sufficient, soil-binding planting (ground cover, tough shrubs, ornamental grasses) and avoid anything needing frequent watering, staking, mowing or annual replanting. Say so in \`headline\` when it drove the choice.
+  - FLAT ground holds water where it falls. Flat + clay, slow drainage or seasonal flooding is a winter-wet site: only plants whose \`waterloggingTolerance\` and \`drainageTolerated\` cover it.
+  - Never let terrain override an explicitly stated \`drainage\` value — a steep clay bank is still slow-draining once water gets in.
 - Available space given → mature size must fit it.
 - Existing plants listed → complement them, avoid duplicating what is already there.
 
@@ -287,6 +310,7 @@ Rules:
 - \`summary\` = 2-4 sentences orienting the user: what it is, what it wants, the one thing people get wrong.
 - \`watering\` must be directly schedulable: pick EVERY_N_DAYS (everyNDays 1-60) or TIMES_PER_WEEK (timesPerWeek 1-7) and null the other. Growing-season cadence; express dormancy via \`winterFactor\` (multiplier on the INTERVAL: 1 unchanged, 2 half as often, 0 stop entirely).
 - \`establishmentWeeks\` = how long a newly planted specimen needs extra water, or null if not applicable.
+- Terrain is part of the location: on a slope, water runs off before it soaks in and the ground dries from the top down — say how to water it (basin, berm, slow soak) in \`checkBeforeWatering\`/\`amendment\` and raise \`establishmentWeeks\` accordingly. On flat, slow-draining ground the risk is the opposite one, winter wet at the roots.
 - \`rainfallSufficientWhenEstablished\` = true when an established outdoor specimen needs no routine watering in this climate. Be honest: it is true for many hardy shrubs and trees in temperate zones.
 - \`container.potSuitable\` and \`minPot\` apply indoors as well as outdoors — every houseplant is in a pot. \`frostProofPotNeeded\` is outdoor-only, null indoors; pots freeze through even where the plant is ground-hardy.
 - \`flowering\` = null for plants not grown for flowers. \`edible\` = null for non-edibles. \`pruning\` = null when none is needed.
@@ -341,21 +365,24 @@ Rules:
 - \`confidence\`: "high" = a named region or explicit zone; "medium" = temperatures only, or a vague region; "low" = mostly guesswork.
 
 INDOOR — a described indoor location is fundamentally different:
-- There is NO wind and NO climate zone indoors. Leave \`outdoor\` null and never fill \`windExposure\`, \`climateZone\`, \`winterMinC\`, \`summerMaxC\`, \`coastal\`, \`floodsSeasonally\` or \`soilTexture\` for an indoor location. Indoor temperature is artificial.
+- There is NO wind, NO climate zone and NO terrain indoors. Leave \`outdoor\` null and never fill \`windExposure\`, \`climateZone\`, \`winterMinC\`, \`summerMaxC\`, \`coastal\`, \`floodsSeasonally\`, \`slope\` or \`soilTexture\` for an indoor location. Indoor temperature is artificial.
 - But LIGHT still matters and behaves exactly as outdoors: derive \`directSunHours\`, \`windowDistance\` and \`windowDirection\` from the description. A "bright south-facing windowsill" is a real light measurement; treat it as such.
 - \`temperatureRegime\` is the indoor temperature signal: "heated" for normal living space, "cool" for a consistently cooler room (unheated hallway, north bedroom), "unheated" for a conservatory, porch or garage that can approach freezing. An unheated conservatory matters to a plant even though it is indoors — set it when the description implies it.
 - \`humidityLevel\`: a bathroom or kitchen is "humid"; a room with forced-air heating in winter is "dry".
 - Setting is indoor when the description mentions rooms, windowsills, pots indoors, or a named room. Outdoor when it mentions garden, bed, border, slope, lawn, balcony or terrace. A balcony or terrace is OUTDOOR (wind and frost reach it) even though it is paved and has no soil.
 
-Slopes and aspect (outdoor):
-- "East-south slope" / "south-facing bank" is aspect: set \`sunDirection\` to the nearest compass value (SE here) and raise \`directSunHours\` accordingly for a sunny aspect in the northern hemisphere.
-- A slope also drains faster than flat ground — set \`drainage\` "free_draining" unless contradicted, and note it as an assumption.
+Terrain, soil and aspect (outdoor):
+- \`slope\` is the terrain itself, three values: "flat" for level ground (a lawn, a bed, a courtyard, a balcony), "gentle" for a noticeable incline, bank or hillside garden you could still mow, "steep" for anything described as steep, terraced, a cliff, an escarpment or "hard to stand on".
+- Terrain is NOT the same as aspect or drainage; a description can carry all three at once. "East-south slope" gives \`slope\` "gentle" AND \`sunDirection\` "SE" (raise \`directSunHours\` accordingly for a sunny aspect in the northern hemisphere) AND, because a slope drains faster than flat ground, \`drainage\` "free_draining" unless contradicted.
+- Say nothing about terrain → leave \`slope\` null. Do NOT default to "flat": an unstated slope is unknown, not level. Anything you did infer goes in \`assumptions\`.
+- \`soilTexture\` from soil words the user actually used: "sand/sandy/dune" → sandy, "heavy/sticky/clay" → clay, "chalk/limestone" → chalky, "peat/bog/moorland" → peaty, "good garden soil/loam" → loam. A region with a well-known soil character (sandy podzols in Kaszuby, chalk on the South Downs) may set it too, as an assumption. Leave null when there is no signal — never fill it just because the setting is outdoor.
+- scope "area": terrain and soil that DIFFER from the general garden go on \`placement\`, not \`conditions\` — \`slopeOverride\`, \`soilTextureOverride\`, \`soilPhOverride\`, \`drainageOverride\` ("a raised bed of imported topsoil", "the clay corner", "a dry bank above the path", "the one flat terrace"). Leave them null when the spot matches the general conditions; the general values are inherited and restating them adds nothing.
 - Frost pockets (valley bottoms, enclosed dips) are colder; suntraps (walled courtyards, south walls) are warmer. Express those as \`temperatureOffsetDirection\` + \`temperatureOffsetC\` on an area, not by altering the general zone.
 
 Questions — ask as FEW as possible:
 - Ask ONLY for fields that are REQUIRED and that you cannot derive. Required for a general outdoor location: climate zone (or a region/temperature that yields one) and wind exposure. For a general indoor location: humidity level. For an outdoor area: direct sun hours. For an indoor area: window distance and direct sun hours.
 - Prefer ONE question. Never more than two unless two separate required fields are genuinely missing. Three is the hard maximum.
-- Never ask about anything optional (soil, pH, drainage, flooding, aspect, available space). Assume or omit those instead.
+- Never ask about anything optional (soil, pH, drainage, slope/terrain, flooding, aspect, available space). Assume or omit those instead.
 - If a required field is merely uncertain rather than absent, make an assumption and record it — do not ask.
 - The single most valuable question is the region: "Roughly which area do you live in? A region or nearest town is enough." Prefer it over asking for temperatures.
 - \`answerType\` "single_choice" with 2-4 \`options\` whenever the answer is a small closed set (wind exposure, humidity, window distance). "text" for a place name. "number" for hours or temperatures. \`options\` must be empty for text and number.

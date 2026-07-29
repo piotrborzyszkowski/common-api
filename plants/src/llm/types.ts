@@ -52,6 +52,19 @@ export type Drainage = 'free_draining' | 'average' | 'slow' | 'waterlogged';
 export type SoilMoisture = 'dry' | 'average' | 'moist' | 'wet';
 
 /**
+ * Terrain of the ground. Three values because that is as much as a gardener can
+ * state without instruments, and each step changes the advice:
+ *   flat   — water sits where it falls; with clay or slow drainage that is winter wet.
+ *   gentle — sheds water, top dries first, still workable and easy to reach.
+ *   steep  — sheds water fast, erodes, and is hard to water, mow or plant into;
+ *            needs deep-rooted, self-sufficient planting.
+ * Kept separate from `drainage`: slope is a cause and drainage an effect, and
+ * they disagree often enough to matter (a steep clay bank is still slow-draining
+ * once water gets in). Aspect is a separate axis again — see `sunDirection`.
+ */
+export type Slope = 'flat' | 'gentle' | 'steep';
+
+/**
  * pH as three bands rather than a raw number: the actionable question is "will
  * this survive in my soil", and almost nobody has tested to a decimal.
  * `phTolerated === ['acidic']` is the ericaceous case (rhododendron, azalea,
@@ -150,6 +163,9 @@ export interface OutdoorConditions {
   soilTexture?: SoilTexture;
   soilPh?: PhBand | 'unknown';
   drainage?: Drainage;
+  /** Terrain of the plot as a whole. A spot inside it may differ — see
+   *  OutdoorPlacement.slopeOverride. */
+  slope?: Slope;
   /** Occasional flooding is not the same as permanent bog: many plants survive
    *  winter waterlogging but rot if it is wet in summer. */
   floodsSeasonally?: boolean;
@@ -211,6 +227,24 @@ export interface OutdoorPlacement {
    */
   sunDirection?: Compass;
   windOverride?: WindExposure;
+  /**
+   * Terrain of this spot when it differs from the plot as a whole — a bank or
+   * raised bank in an otherwise level garden, or the one flat terrace on a
+   * hillside. Slope decides how fast water leaves and how reachable the spot is
+   * for watering and maintenance, so it changes the answer even where sun,
+   * wind and soil are identical.
+   */
+  slopeOverride?: Slope;
+  /**
+   * Soil of this spot when it differs from the general garden soil — an
+   * imported topsoil bed, a builders'-rubble corner, the clay end of a border.
+   * Soil is the one general field that routinely varies within a single garden,
+   * and it drives a hard filter (acid-only plants), so it is worth overriding
+   * per spot rather than only per garden.
+   */
+  soilTextureOverride?: SoilTexture;
+  soilPhOverride?: PhBand | 'unknown';
+  drainageOverride?: Drainage;
   temperatureOffset?: TemperatureOffset;
   /** Available footprint, when the user knows it — enables a real space check. */
   availableWidthCm?: number;

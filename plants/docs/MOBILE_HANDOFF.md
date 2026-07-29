@@ -279,6 +279,7 @@ interface AreaItem {
   description?: string;
   location?: string;
   soilType?: string;
+  slope?: string;               // "flat" | "gentle" | "steep"
   phMin?: number;
   phMax?: number;
   lightCondition?: string;
@@ -289,6 +290,13 @@ interface AreaItem {
 ```
 
 There is no hard delete. Archiving is the only removal path.
+
+`soilType` and `slope` are stored as free strings here (this record predates the
+AI contract and validates nothing), but write them using the AI vocabulary —
+`sandy|loam|clay|chalky|peaty` and `flat|gentle|steep` — so a saved area can be
+replayed into `/v2/ai/*` as `conditions.outdoor.soilTexture` / `.slope` without a
+translation table. The care-plan endpoint passes this record to the model
+verbatim, so the values are read either way.
 
 ### 4.2 Plants
 

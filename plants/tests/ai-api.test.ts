@@ -53,6 +53,7 @@ const OUTDOOR = {
     soilTexture: 'clay',
     soilPh: 'alkaline',
     drainage: 'slow',
+    slope: 'flat',
     floodsSeasonally: true,
     coastal: false,
   },
@@ -388,6 +389,54 @@ describe('POST /v2/ai/suggest (F2)', () => {
       });
     expect(res.status).toBe(400);
     expect(res.body.error).toContain('soilTexture');
+  });
+
+  it('rejects an unknown slope before spending quota', async () => {
+    for (const body of [
+      {
+        conditions: {
+          setting: 'outdoor',
+          outdoor: {
+            climateZone: { system: 'USDA', zone: '7b' },
+            windExposure: 'normal',
+            slope: 'hilly',
+          },
+        },
+      },
+      {
+        conditions: OUTDOOR,
+        placement: { outdoor: { directSunHours: 6, slopeOverride: 'vertical' } },
+      },
+    ]) {
+      const res = await request(app)
+        .post('/v2/ai/suggest')
+        .set('Authorization', `Bearer ${TOKEN}`)
+        .send(body);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/slope/i);
+    }
+    expect(quotaMock).not.toHaveBeenCalled();
+  });
+
+  it('accepts the spot-level terrain and soil overrides', async () => {
+    const res = await request(app)
+      .post('/v2/ai/suggest')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({
+        areaDescription: 'Steep bank at the bottom of the garden',
+        conditions: OUTDOOR,
+        placement: {
+          outdoor: {
+            directSunHours: 6,
+            slopeOverride: 'steep',
+            soilTextureOverride: 'sandy',
+            soilPhOverride: 'acidic',
+            drainageOverride: 'free_draining',
+          },
+        },
+      });
+    expect(res.status).toBe(200);
+    expect(res.body.outcome).toBe('ok');
   });
 });
 

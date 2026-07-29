@@ -117,11 +117,26 @@ describe('parseConditions', () => {
           soilTexture: 'clay',
           soilPh: 'acidic',
           drainage: 'waterlogged',
+          slope: 'steep',
           floodsSeasonally: true,
           coastal: true,
         },
       }).ok,
     ).toBe(true);
+  });
+
+  it('accepts every slope value and rejects anything else', () => {
+    const base = { climateZone: { system: 'USDA', zone: '7b' }, windExposure: 'normal' };
+    for (const slope of ['flat', 'gentle', 'steep']) {
+      expect(parseConditions({ setting: 'outdoor', outdoor: { ...base, slope } }).ok).toBe(true);
+    }
+    // "sloped" and "hilly" are the plausible client mistakes; both must 400
+    // rather than being silently dropped into the prompt.
+    for (const slope of ['sloped', 'hilly', 'terraced', true]) {
+      const res = parseConditions({ setting: 'outdoor', outdoor: { ...base, slope } });
+      expect(res.ok).toBe(false);
+      expect(res.ok === false && res.error).toContain('conditions.outdoor.slope');
+    }
   });
 
   it('accepts soilPh "unknown" — most users have not tested', () => {
@@ -143,6 +158,7 @@ describe('parseConditions', () => {
       { ...base, soilTexture: 'silty' }, // deliberately not in the enum
       { ...base, soilPh: 'basic' },
       { ...base, drainage: 'perfect' },
+      { ...base, slope: 'vertical' },
       { ...base, floodsSeasonally: 'yes' },
       { ...base, coastal: 'no' },
     ]) {
@@ -217,6 +233,44 @@ describe('parsePlacement', () => {
       ).ok,
     ).toBe(false);
   });
+
+  it('accepts the spot-level terrain and soil overrides', () => {
+    expect(
+      parsePlacement(
+        {
+          outdoor: {
+            directSunHours: 6,
+            slopeOverride: 'steep',
+            soilTextureOverride: 'clay',
+            soilPhOverride: 'acidic',
+            drainageOverride: 'free_draining',
+          },
+        },
+        'outdoor',
+      ).ok,
+    ).toBe(true);
+    // "unknown" is a legitimate pH answer at the spot level too.
+    expect(
+      parsePlacement({ outdoor: { directSunHours: 6, soilPhOverride: 'unknown' } }, 'outdoor').ok,
+    ).toBe(true);
+  });
+
+  it('rejects bad values in the terrain and soil overrides, naming the field', () => {
+    for (const [field, value] of [
+      ['slopeOverride', 'hilly'],
+      ['soilTextureOverride', 'silty'],
+      ['soilPhOverride', 'basic'],
+      ['drainageOverride', 'perfect'],
+    ] as const) {
+      const res = parsePlacement(
+        { outdoor: { directSunHours: 6, [field]: value } },
+        'outdoor',
+      );
+      expect(res.ok).toBe(false);
+      expect(res.ok === false && res.error).toContain(`placement.outdoor.${field}`);
+    }
+  });
+
 
   it('rejects impossible sun hours', () => {
     expect(parsePlacement({ outdoor: { directSunHours: 30, sunDirection: 'S' } }, 'outdoor').ok)

@@ -33,6 +33,7 @@ const WINDOW_DISTANCES: readonly string[] = ['windowsill', 'within_1m', '1_to_3m
 const SOIL_TEXTURES: readonly string[] = ['sandy', 'loam', 'clay', 'chalky', 'peaty'];
 const PH_BANDS_WITH_UNKNOWN: readonly string[] = ['acidic', 'neutral', 'alkaline', 'unknown'];
 const DRAINAGE: readonly string[] = ['free_draining', 'average', 'slow', 'waterlogged'];
+const SLOPES: readonly string[] = ['flat', 'gentle', 'steep'];
 const TEMP_REGIMES: readonly string[] = ['heated', 'cool', 'unheated'];
 const EFFORTS: readonly string[] = ['low', 'medium', 'any'];
 const PURPOSES: readonly string[] = [
@@ -199,6 +200,7 @@ export function parseConditions(raw: unknown): Parsed<LocalConditions> {
       checkEnum(o.soilTexture, SOIL_TEXTURES, 'conditions.outdoor.soilTexture', false),
       checkEnum(o.soilPh, PH_BANDS_WITH_UNKNOWN, 'conditions.outdoor.soilPh', false),
       checkEnum(o.drainage, DRAINAGE, 'conditions.outdoor.drainage', false),
+      checkEnum(o.slope, SLOPES, 'conditions.outdoor.slope', false),
       checkBoolean(o.floodsSeasonally, 'conditions.outdoor.floodsSeasonally'),
       checkBoolean(o.coastal, 'conditions.outdoor.coastal'),
       checkNumber(o.winterMinC, -70, 40, 'conditions.outdoor.winterMinC', false),
@@ -259,6 +261,10 @@ export function parsePlacement(
       checkNumber(p.directSunHours, 0, 24, 'placement.outdoor.directSunHours', true),
       checkEnum(p.sunDirection, COMPASS, 'placement.outdoor.sunDirection', false),
       checkEnum(p.windOverride, WIND, 'placement.outdoor.windOverride', false),
+      checkEnum(p.slopeOverride, SLOPES, 'placement.outdoor.slopeOverride', false),
+      checkEnum(p.soilTextureOverride, SOIL_TEXTURES, 'placement.outdoor.soilTextureOverride', false),
+      checkEnum(p.soilPhOverride, PH_BANDS_WITH_UNKNOWN, 'placement.outdoor.soilPhOverride', false),
+      checkEnum(p.drainageOverride, DRAINAGE, 'placement.outdoor.drainageOverride', false),
       checkNumber(p.availableWidthCm, 1, 100_000, 'placement.outdoor.availableWidthCm', false),
       checkNumber(p.availableHeightCm, 1, 100_000, 'placement.outdoor.availableHeightCm', false),
     ]);
