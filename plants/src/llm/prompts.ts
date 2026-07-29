@@ -247,6 +247,7 @@ Location reasoning:
 
 Rules:
 - Only plants realistically obtainable in general garden trade.
+- Wishes that describe the spot (light, wind, soil, space) rather than a want are location information, not preferences. Fold them into the location reasoning and never read them as conflicting with the stated conditions.
 - Wishes conflict with conditions (e.g. fruiting citrus for a dark north room) → give the closest realistic options and state the compromise in \`headline\`.
 - Area photo provided → read light level, space and style from it.
 - Care fields describe care in the TARGET location specifically.
@@ -267,8 +268,11 @@ export function buildSuggestUserMessage(input: SuggestPlantsInput): string {
   if (input.existingPlants?.length) {
     lines.push(`Plants already there: ${input.existingPlants.join(', ')}`);
   }
+  // Both carry the same thing — what the user wants growing here — so both are
+  // labelled as wishes. Typed and spoken input must not reach the model in
+  // different roles.
   if (input.textNote) lines.push(`User wishes: ${input.textNote}`);
-  if (input.voiceTranscript) lines.push(`Voice transcript: ${input.voiceTranscript}`);
+  if (input.voiceTranscript) lines.push(`User wishes (spoken): ${input.voiceTranscript}`);
   lines.push(...buildConstraintsLines(input.constraints));
   if (input.climateContext) lines.push(`Climate: ${input.climateContext}`);
   lines.push('Recommend plants for this location.');

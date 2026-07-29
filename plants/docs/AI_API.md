@@ -585,8 +585,8 @@ curl -X POST "https://<api-host>/plants/v2/ai/identify" \
   "mediaType": "image/jpeg",
   "areaDescription": "string",       // freeform — "front border, near the shed"
   "existingPlants": ["string"],      // avoid duplicating what's there
-  "textNote": "string",              // the user's wishes, free text
-  "voiceTranscript": "string",
+  "textNote": "string",              // the user's wishes, free text — NOT the spot
+  "voiceTranscript": "string",       // the same wishes, spoken
   "conditions": LocalConditions,     // §5.1
   "placement": SuggestPlacement,     // §5.2
   "constraints": SuggestConstraints, // §5.3
@@ -597,6 +597,22 @@ curl -X POST "https://<api-host>/plants/v2/ai/identify" \
 
 All fields optional — an empty body returns generic recommendations for a typical
 home.
+
+**`textNote` / `voiceTranscript` are wishes, not place.** They reach the model as
+"User wishes" — *what the user wants growing here* ("something colourful the dog
+can't poison itself on"), and the two are interchangeable: typed and spoken input
+are labelled identically, so a mic button and a text field can feed the same
+field. Where the plant goes travels separately: `areaDescription` plus the
+structured `conditions` / `placement` from the area the user already defined, and
+the optional photo, which is of the area.
+
+So **do not put a description of the spot in `textNote`.** Free text about the
+place belongs in `POST /v2/ai/interpret-location` (§10), which converts it into
+`conditions` / `placement`; send those. Spot text arriving as a wish competes with
+the structured conditions it duplicates, and the prompt's conflict rule can turn
+it into needless compromise language in `headline`. If your note field is labelled
+"describe the spot", it is collecting the wrong thing — ask what the user *wants*
+there instead.
 
 ### Response `200`
 

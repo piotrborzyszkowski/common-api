@@ -411,6 +411,15 @@ quota. List results are per-request; don't cache them.
   can be passed straight through. Use `scope: "area"` per spot, describing the
   *difference* ("shady, less wind than the rest") and passing the saved general
   conditions as `generalConditions`.
+- **On suggest, the note and mic collect wishes — not a description of the spot.**
+  `textNote` and `voiceTranscript` reach the model as *what the user wants growing
+  here* ("something colourful the dog can't poison itself on"); the two are
+  labelled identically, so one field can accept either. Where it goes comes from
+  `areaDescription` + the area's structured `conditions`/`placement`, and the
+  photo, which is of the area. Free text about the *place* goes through
+  `interpret-location` instead — sent as a wish it duplicates the conditions it
+  restates and can provoke needless compromise wording in `headline`. Label the
+  field "What do you want here?", not "describe the spot".
 - **Show `interpretation` + `assumptions` and let the user correct them.** An
   inferred climate zone drives hardiness advice, so a wrong guess is worth catching
   before it reaches plant recommendations.
