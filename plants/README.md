@@ -24,6 +24,7 @@ under the `/plants/*` prefix.
 | [`docs/AI_API.md`](./docs/AI_API.md) | Full AI client contract (v4): endpoints, request/response schemas, server guarantees, v3 migration. |
 | [`docs/AI_V4_DESIGN.md`](./docs/AI_V4_DESIGN.md) | Design rationale behind the v4 schema, rejected alternatives, deferred work. |
 | [`docs/AI_V3_DESIGN.md`](./docs/AI_V3_DESIGN.md) | Superseded — kept for history. |
+| [`docs/SYNC_BACKUP_DESIGN.md`](./docs/SYNC_BACKUP_DESIGN.md) | Proposal: cloud backup & multi-device sync for paying users (per-user version feed, Dynamo + S3). Plan only — not implemented. |
 | [`../docs/PLANTS_AI_DEPLOY.md`](../docs/PLANTS_AI_DEPLOY.md) | Deployment runbook. |
 
 ## AI architecture
