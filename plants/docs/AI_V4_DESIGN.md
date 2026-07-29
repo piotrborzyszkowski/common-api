@@ -237,6 +237,26 @@ Three decisions worth recording:
 someone describing "a shady corner" is exactly the interrogation the endpoint
 exists to avoid, and `directSunHours` carries most of the signal.
 
+The field is also defined as **the direction the spot is open to**, not as "the
+aspect the spot faces". The two are the same thing horticulturally, but only the
+first survives being turned into a question for a non-gardener. "Aspect" invites a
+client to ask *"stand in the spot — which way are you looking?"*, which is a fact
+about the person and not about the place; "where is the sun?" is worse still, since
+the answer is due south from every northern-hemisphere spot, shaded or not. What
+distinguishes a sunny terrace from a shaded one is which side is **blocked**, so
+that is what the field asks for. It also keeps `hemisphere` out of the client's
+question text, since openness is hemisphere-independent while "the sunny side" is
+not.
+
+The test case that settles the definition: a bed with tall trees close in on its
+south side is `E` or `W`, not `S`. Under "aspect" or "where's the sun" it reads as
+`S` — the worst possible answer, since `S` is exactly the direction the plant will
+never see. Both prompts were aligned to this: the interpret-location prompt derives
+the aspect from named obstructions and pulls `directSunHours` down to match, and
+the rendered placement line says *"open to the W (the unobstructed side, where sun
+reaches it from)"* rather than *"faces W"*, so suggest and plant-profile read the
+value the same way without the rule being duplicated into three prompts.
+
 Indoor is handled by omission rather than by special cases — no wind, no zone, no
 soil, no flooding — with two exceptions that matter horticulturally: **light works
 exactly as outdoors** (a south-facing windowsill is a real measurement), and

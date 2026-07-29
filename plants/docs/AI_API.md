@@ -235,9 +235,57 @@ Spot data always overrides the general values: `humidityOverride` beats house
 humidity, `windOverride` beats general exposure, `temperatureOffset` shifts the
 effective zone.
 
+#### What `sunDirection` and `windowDirection` actually mean
+
+Both are **the direction the spot is open to** — the side the sun can reach it
+from, once whatever stands behind it (house, wall, fence, hedge) is accounted
+for. A terrace on the south side of a house is `S`; the same terrace moved to the
+north side of the same house is `N`. That difference is the entire value of the
+field.
+
+Two readings to avoid, because both produce garbage:
+
+- **"Which way are you looking?"** The user can turn around. A property of the
+  person standing in the spot cannot describe the spot.
+- **"Where is the sun?"** asked plainly. In the northern hemisphere the midday
+  sun is due south from *every* spot, so this returns `S` for a permanently
+  shaded north-side courtyard and tells the API nothing.
+
+The obstruction is what makes the answer informative. A bed with tall trees close
+in on its south side is **not** `S` — the trees take the midday sun, and the
+answer is `E` or `W`, whichever flank has open sky (or the sunnier of the two if
+both do). Send that with the lower `directSunHours` it implies; the server treats
+the pair as consistent and will read `W` + 4 h as hot afternoon sun rather than as
+a poor south aspect.
+
+Copy that gets the right answer:
+
+| | Question | Hint |
+|---|---|---|
+| Outdoor | *"Which side does the sun come in from?"* | *"The open side — if there's a house, wall or hedge, pick the direction facing away from it."* |
+| Indoor | *"Which way does the window face?"* | none needed — a window has exactly one facing |
+
+Framing it as openness also keeps hemisphere out of the client: `S` is the sunny
+side only north of the equator, and the app should never have to fold
+`conditions.hemisphere` into its question text. The server reasons from aspect
+**and** hemisphere on every call.
+
+What the server does with each value, northern hemisphere (mirrored for the
+southern) — worth knowing, because it is why the field is worth asking for at all:
+
+| Aspect | How it is read |
+|---|---|
+| `S` | strong midday sun, scorch risk, dries fastest |
+| `E` | gentle morning sun, cool afternoons — the kindest aspect, and where thin-leaved and shade-preferring plants go |
+| `W` | afternoon and evening sun on already-warm foliage: more scorch risk than `E` at the same hours |
+| `N` | weak low sun early and late only — treated as shade even at 3–4 h |
+
 `sunDirection` is optional because plenty of users don't know their aspect and
 `directSunHours` already carries most of the signal — but send it when you have
-it, since N-facing 2 h is not S-facing 2 h.
+it, since N-facing 2 h is not S-facing 2 h: the north spot's two hours are weak
+early and late sun, the south spot's include fierce midday sun. If the question
+is at all awkward to answer, drop it rather than guessing — a wrong aspect is
+worse than a missing one, because the server trusts what it is given.
 
 ### 5.3 `constraints` — hard filters and preferences (suggest)
 
@@ -879,6 +927,7 @@ tried to ask are **discarded**. The user is never asked something non-blocking.
 | `"winter min -5C, summer avg 20C, max 30C"` | USDA ~9a from the temperatures (zones *are* average annual extreme minima), `winterMinC: -5`, `summerMaxC: 30` — `confidence: "medium"`, because a bare number says nothing about rainfall or season length |
 | `"sunny, windy, east-south slope"` | `windExposure: "windy"`, `sunDirection: "SE"`, `drainage: "free_draining"` (slopes shed water) — but **no climate zone**, so `needs_refinement` with one question asking for the region |
 | `"shady, usually less wind than general"` (scope `area`) | `directSunHours: 2`, `windOverride: "sheltered"`. No aspect is invented and none is asked for |
+| `"bed with tall trees right on the south side, open to the west"` (scope `area`) | `sunDirection: "W"` — the trees hold the midday sun, so the open flank is the aspect — with `directSunHours` lowered to match (~4) and the reasoning recorded in `assumptions` |
 
 **Encourage a place name.** A region is worth more than temperatures: it carries
 rainfall pattern, humidity, season timing and local pests. Prompting with *"a

@@ -136,7 +136,7 @@ export function buildPlacementLines(placement?: SuggestPlacement): string[] {
   if (placement.outdoor) {
     const p = placement.outdoor;
     lines.push(
-      `Spot: ${p.directSunHours}h direct sun${p.sunDirection ? `, faces ${p.sunDirection}` : ''}`,
+      `Spot: ${p.directSunHours}h direct sun${p.sunDirection ? `, open to the ${p.sunDirection} (the unobstructed side, where sun reaches it from)` : ''}`,
     );
     if (p.windOverride) lines.push(`Spot wind (overrides general): ${p.windOverride}`);
     if (p.temperatureOffset) {
@@ -237,7 +237,10 @@ Distinctness — this is as important as fit:
 
 Location reasoning:
 - Spot data overrides general conditions: spot humidity beats house humidity, wind override beats general exposure, microclimate offset shifts the effective zone.
-- \`sunDirection\` + \`directSunHours\` together define real light. N-facing 2h is not S-facing 2h. Reason from aspect AND hemisphere — south-facing is the sunny side only in the northern hemisphere.
+- \`sunDirection\` + \`directSunHours\` together define real light. \`sunDirection\` is the side the spot is OPEN to — the direction sun actually reaches it from once buildings, walls, fences, hedges and trees are accounted for. It is NOT where the sun sits in the sky: tall trees close to the south with clear sky east and west means a spot open E or W, never S.
+- Light QUALITY follows from it (northern hemisphere; mirror for the southern): S = strong midday sun, scorch risk, dries fastest. E = gentle morning sun with cool afternoons, the kindest aspect and the right answer for thin-leaved and shade-preferring plants. W = afternoon and evening sun striking already-warm foliage, so more scorch risk than E at the same hours. N = weak low sun early and late only — treat as shade even at 3-4h.
+- So N-facing 2h is not S-facing 2h, and E-facing 4h is not W-facing 4h. Reason from aspect AND hemisphere — south-facing is the sunny side only in the northern hemisphere.
+- \`sunDirection\` and \`directSunHours\` are independent measurements and may disagree; \`directSunHours\` wins on quantity, \`sunDirection\` on quality. An E-open spot claiming 8h is plausible on a long summer day; an N-open spot claiming 8h is not — trust the hours, but reason about them as weak, low-angle light.
 - Windy site → avoid tall, brittle or large-leaved plants; prefer \`windTolerance\` exposure_tolerant and mention staking in \`headline\`.
 - Waterlogging or seasonal flooding stated → only plants whose \`waterloggingTolerance\` matches. Most plants rot; bog/marginal plants (willow, iris, astilbe, cornus) do not.
 - Coastal → salt-tolerant only.
@@ -351,8 +354,11 @@ INDOOR — a described indoor location is fundamentally different:
 - \`humidityLevel\`: a bathroom or kitchen is "humid"; a room with forced-air heating in winter is "dry".
 - Setting is indoor when the description mentions rooms, windowsills, pots indoors, or a named room. Outdoor when it mentions garden, bed, border, slope, lawn, balcony or terrace. A balcony or terrace is OUTDOOR (wind and frost reach it) even though it is paved and has no soil.
 
-Slopes and aspect (outdoor):
-- "East-south slope" / "south-facing bank" is aspect: set \`sunDirection\` to the nearest compass value (SE here) and raise \`directSunHours\` accordingly for a sunny aspect in the northern hemisphere.
+Aspect — which side the spot is open to (outdoor):
+- \`sunDirection\` is the direction the spot is OPEN to: the side sun reaches it from once buildings, walls, fences, hedges and trees are accounted for. Never the direction the user happens to be facing, and never "where the sun is" — that is due south from every northern-hemisphere spot, shaded or not, and says nothing about the spot.
+- Derive it from the obstructions the description names, not from the compass alone. "Tall trees just to the south, open west" → \`sunDirection\` "W". "Big oak on the south side, sky to the east" → "E". "Bed with the house immediately north of it" → "S", since the bed opens away from the building. "Narrow strip between two buildings, open north and south" → the sunnier open side for the hemisphere ("S" in the northern), recorded as an assumption.
+- The blocked side drives \`directSunHours\` down, and the two must agree: trees on the south side in the northern hemisphere block the midday sun, so such a spot cannot also have 8h of direct sun. Lower the hours to match — typically 3-5h for one open flank, less for a hemmed-in spot.
+- "East-south slope" / "south-facing bank" already states aspect outright: set \`sunDirection\` to the nearest compass value (SE here) and raise \`directSunHours\` accordingly for a sunny aspect in the northern hemisphere.
 - A slope also drains faster than flat ground — set \`drainage\` "free_draining" unless contradicted, and note it as an assumption.
 - Frost pockets (valley bottoms, enclosed dips) are colder; suntraps (walled courtyards, south walls) are warmer. Express those as \`temperatureOffsetDirection\` + \`temperatureOffsetC\` on an area, not by altering the general zone.
 
