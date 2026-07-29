@@ -1,8 +1,9 @@
 # plants-api
 
 Plantera backend: Areas, Plants, Species catalog, and the AI endpoints
-(identify / suggest / care-plan). Express + DynamoDB + Cognito JWT auth,
-served behind the shared nginx router under the `/plants/*` prefix.
+(identify / suggest / plant-profile / interpret-location / care-plan).
+Express + DynamoDB + Cognito JWT auth, served behind the shared nginx router
+under the `/plants/*` prefix.
 
 ## Endpoints
 
@@ -12,13 +13,18 @@ served behind the shared nginx router under the `/plants/*` prefix.
 | Areas | `POST/GET /v2/areas`, `GET/PATCH /v2/areas/:id`, `POST /v2/areas/:id/archive` |
 | Plants | `POST/GET /v2/plants`, `GET/PATCH /v2/plants/:id`, `POST /v2/plants/:id/mark-planted` |
 | Species | `GET /v2/species`, `GET /v2/species/:id` (public catalog) |
-| AI (F1–F3) | `POST /v2/ai/identify`, `POST /v2/ai/suggest`, `POST /v2/ai/care-plan` |
+| AI (F1–F5) | `POST /v2/ai/identify`, `POST /v2/ai/suggest`, `POST /v2/ai/plant-profile`, `POST /v2/ai/interpret-location`, `POST /v2/ai/care-plan` |
 | AI (legacy) | `POST /v2/plants/:id/analyze`, `POST /v2/plants/:id/analysis/decision` |
 
-The AI client contract (request/response schemas, errors, limits) is
-documented in [`docs/AI_API.md`](./docs/AI_API.md) — that file is what gets
-handed to the mobile-app agent. Deployment runbook:
-[`../docs/PLANTS_AI_DEPLOY.md`](../docs/PLANTS_AI_DEPLOY.md).
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [`docs/MOBILE_HANDOFF.md`](./docs/MOBILE_HANDOFF.md) | **Start here for client work.** Connecting, Cognito auth + registration, core data contracts, AI summary, integration checklist. |
+| [`docs/AI_API.md`](./docs/AI_API.md) | Full AI client contract (v4): endpoints, request/response schemas, server guarantees, v3 migration. |
+| [`docs/AI_V4_DESIGN.md`](./docs/AI_V4_DESIGN.md) | Design rationale behind the v4 schema, rejected alternatives, deferred work. |
+| [`docs/AI_V3_DESIGN.md`](./docs/AI_V3_DESIGN.md) | Superseded — kept for history. |
+| [`../docs/PLANTS_AI_DEPLOY.md`](../docs/PLANTS_AI_DEPLOY.md) | Deployment runbook. |
 
 ## AI architecture
 
@@ -27,12 +33,28 @@ handed to the mobile-app agent. Deployment runbook:
 - `src/services/aiService.ts` — provider-agnostic gateway. Providers:
   `openai` (chat completions, vision via data-URL image parts, strict
   structured outputs) and `mock` (deterministic, network-free; default under
-  `NODE_ENV=test`). Owns the post-processing the client must be able to rely
-  on: candidate score clamping/sorting and the **care-plan cadence clamp**
-  (`every_n_weeks >= 1`, `times_per_week` 1–7 — a zero step would freeze the
-  client's occurrence generator).
-- `src/llm/` — prompts, structured-output JSON schemas, and domain types
-  (field-for-field copies of the mobile app's models).
+  `NODE_ENV=test`). Detects `finish_reason === 'length'` and raises an explicit
+  truncation error — with strict outputs a truncated response is invalid JSON,
+  and this is the symptom to watch when the schema grows.
+- `src/services/aiNormalize.ts` — the **trust boundary**. Pure and
+  provider-free. Bands derived from scores (so a label can never contradict its
+  number), cadence clamps (`everyNDays` 1–60, `times_per_week` 1–7 — a zero step
+  would freeze the client's occurrence generator), conditional-block gating
+  (hardiness needs outdoor + perennial; indoor light needs indoor), branch repair
+  (cover vs. overwintering are mutually exclusive), hard-constraint filtering and
+  `outcome` derivation. Unrepairable values become `null` rather than a guess.
+- `src/llm/taxonomy.ts` — botanical-name normalisation and near-duplicate
+  collapsing (one per genus and per family+form+stature on suggest; species-only
+  on identify), which is what stops three regional names for one succulent
+  groundcover occupying three slots.
+- `src/llm/` — prompts, structured-output JSON schemas, request validators, and
+  domain types (field-for-field copies of the mobile app's models).
+- `src/services/imageService.ts` — downsizes photos with `sharp` (EXIF
+  orientation applied, aspect preserved, never upscaled, re-encoded as JPEG)
+  before they reach the model. Runs in the route *before* the quota gate, so an
+  undecodable photo costs a 400 rather than a daily call. A 4032x3024 phone
+  photo drops ~88% in bytes at the default 2048 edge, which is the main
+  per-call cost lever since vision models bill by image tiles.
 - `src/services/openAiSecret.ts` — resolves the OpenAI key from AWS Secrets
   Manager via the task role (10-min cache), falling back to env for local dev.
 
@@ -55,6 +77,8 @@ AI (`src/config/ai.ts`):
 | `PLANTS_AI_TIMEOUT_MS` | `90000` | upstream request timeout |
 | `PLANTS_AI_DAILY_LIMIT` | `20` | shared per-user daily quota for /v2/ai |
 | `PLANTS_AI_MAX_PHOTO_B64_BYTES` | 10 MB | max accepted photo payload |
+| `PLANTS_AI_MAX_IMAGE_EDGE` | `2048` | photos are downsized to fit this box before the model call (clamped 256–4096) |
+| `PLANTS_AI_IMAGE_QUALITY` | `80` | JPEG quality when re-encoding a downsized photo (clamped 40–100) |
 | `AI_ANALYSIS_DAILY_LIMIT` | `10` | legacy analyze-flow quota |
 
 ## Development
@@ -62,7 +86,7 @@ AI (`src/config/ai.ts`):
 ```bash
 npm ci
 npm run dev                                            # ts-node, port 3002
-npx jest tests/aiService.test.ts tests/ai-api.test.ts  # network/DB-free tests
+npx jest --testPathIgnorePatterns=v2-api          # network/DB-free suites
 npm test                                               # full suite — needs DynamoDB Local:
                                                        #   docker run -p 8000:8000 amazon/dynamodb-local
 ```

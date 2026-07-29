@@ -1,12 +1,18 @@
 /**
- * /v2/ai — AI endpoints (handoff functions F1–F3).
+ * /v2/ai — AI endpoints (contract v4).
  *
- *   POST /v2/ai/identify   — identify a plant the user HAS (photo/text/voice)
- *   POST /v2/ai/suggest    — recommend plants for an area ("want" mode)
- *   POST /v2/ai/care-plan  — generate a reminder schedule for one plant
+ *   POST /v2/ai/identify       — identify a plant the user HAS (photo/text/voice)
+ *   POST /v2/ai/suggest        — recommend plants for an area ("want" mode)
+ *   POST /v2/ai/plant-profile  — full care profile for one named plant
+ *   POST /v2/ai/interpret-location — free-text description → structured conditions
+ *   POST /v2/ai/care-plan      — generate a reminder schedule for one plant
  *
- * All endpoints sit behind Cognito auth and a shared per-user daily quota
- * (the cost-control gate for the most expensive feature in the product).
+ * All endpoints sit behind Cognito auth and a shared per-user daily quota (the
+ * cost-control gate for the most expensive feature in the product).
+ *
+ * Ordering inside each handler is deliberate: cheap validation → photo
+ * preprocessing → quota → model call. Nothing that can fail on the client's
+ * input is allowed to consume quota.
  *
  * Error envelope is always { "error": "<message>" }:
  *   400 validation · 401 auth (middleware) · 422 model refusal ·
@@ -20,11 +26,22 @@ import {
   AiRefusalError,
   AiUpstreamError,
   generateCarePlan,
+  getPlantProfile,
   identifyPlant,
+  interpretLocation,
   suggestPlantsForArea,
 } from '../../services/aiService';
 import { loadAiConfig } from '../../config/ai';
 import { logger } from '../../config/logger';
+import {
+  parseConditions,
+  parseConstraints,
+  parseInterpretInput,
+  parseLocale,
+  parsePlacement,
+  parseProfileTarget,
+} from '../../llm/validation';
+import { downsizePhoto, ImageDecodeError, ProcessedPhoto } from '../../services/imageService';
 
 const router = Router();
 router.use(cognitoAuthMiddleware);
@@ -59,6 +76,46 @@ function str(v: unknown): string | undefined {
 }
 
 /**
+ * Reads and validates `locale`, defaulting to English. Validated rather than
+ * passed through because it is interpolated into the prompt; see parseLocale.
+ * Returns undefined when the response has already been written.
+ */
+function takeLocale(body: Record<string, unknown>, res: Response): string | undefined {
+  const parsed = parseLocale(body.locale);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return undefined;
+  }
+  return parsed.value ?? 'en';
+}
+
+/**
+ * Downsizes an optional photo before it reaches the model, so a 12 MP phone
+ * upload isn't billed as one. Returns undefined when no photo was sent.
+ *
+ * Runs before the quota gate: an undecodable photo is a client error and must not
+ * consume the user's daily allowance.
+ */
+async function processPhoto(
+  photoBase64: string | undefined,
+  endpoint: string,
+): Promise<ProcessedPhoto | undefined> {
+  if (!photoBase64) return undefined;
+
+  const cfg = loadAiConfig();
+  const processed = await downsizePhoto(photoBase64, cfg.maxImageEdge, cfg.imageQuality);
+  logger.info('AI photo downsized', {
+    endpoint,
+    maxEdge: cfg.maxImageEdge,
+    width: processed.width,
+    height: processed.height,
+    originalBytes: processed.originalBytes,
+    processedBytes: processed.processedBytes,
+  });
+  return processed;
+}
+
+/**
  * Shared quota gate. Returns true when the request may proceed; otherwise the
  * 429 response has already been written.
  */
@@ -80,6 +137,10 @@ async function checkQuota(req: Request, res: Response): Promise<boolean> {
 }
 
 function handleAiError(res: Response, err: unknown, endpoint: string): Response {
+  // A photo we cannot decode is the client's problem, not an upstream failure.
+  if (err instanceof ImageDecodeError) {
+    return res.status(400).json({ error: err.message });
+  }
   if (err instanceof AiRefusalError) {
     return res.status(422).json({ error: 'The AI could not process this request' });
   }
@@ -110,17 +171,25 @@ router.post('/identify', async (req: Request, res: Response) => {
         .json({ error: 'Provide at least one of photoBase64, textNote, voiceTranscript' });
     }
 
+    const conditions = parseConditions(body.conditions);
+    if (!conditions.ok) return res.status(400).json({ error: conditions.error });
+
+    const locale = takeLocale(body, res);
+    if (locale === undefined) return;
+
+    const photo = await processPhoto(photoBase64, 'identify');
+
     if (!(await checkQuota(req, res))) return;
 
     const result = await identifyPlant({
-      photoBase64,
-      mediaType: str(body.mediaType),
+      photoBase64: photo?.base64,
+      mediaType: photo?.mediaType,
       textNote,
       voiceTranscript,
-      areaName: str(body.areaName),
       areaDescription: str(body.areaDescription),
       climateContext: str(body.climateContext),
-      locale: str(body.locale) || 'en',
+      conditions: conditions.value,
+      locale,
     });
 
     return res.status(200).json(result);
@@ -148,23 +217,107 @@ router.post('/suggest', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'existingPlants must be an array of strings' });
     }
 
+    const conditions = parseConditions(body.conditions);
+    if (!conditions.ok) return res.status(400).json({ error: conditions.error });
+
+    const placement = parsePlacement(body.placement, conditions.value?.setting);
+    if (!placement.ok) return res.status(400).json({ error: placement.error });
+
+    const constraints = parseConstraints(body.constraints);
+    if (!constraints.ok) return res.status(400).json({ error: constraints.error });
+
+    const locale = takeLocale(body, res);
+    if (locale === undefined) return;
+
+    const photo = await processPhoto(str(body.photoBase64), 'suggest');
+
     if (!(await checkQuota(req, res))) return;
 
     const result = await suggestPlantsForArea({
-      photoBase64: str(body.photoBase64),
-      mediaType: str(body.mediaType),
-      areaName: str(body.areaName),
+      photoBase64: photo?.base64,
+      mediaType: photo?.mediaType,
       areaDescription: str(body.areaDescription),
       existingPlants: body.existingPlants as string[] | undefined,
       textNote: str(body.textNote),
       voiceTranscript: str(body.voiceTranscript),
       climateContext: str(body.climateContext),
-      locale: str(body.locale) || 'en',
+      conditions: conditions.value,
+      placement: placement.value,
+      constraints: constraints.value,
+      locale,
     });
 
     return res.status(200).json(result);
   } catch (err) {
     return handleAiError(res, err, 'suggest');
+  }
+});
+
+// ──────────────── F4 — POST /v2/ai/plant-profile ────────────────
+
+router.post('/plant-profile', async (req: Request, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const target = parseProfileTarget(body);
+    if (!target.ok) return res.status(400).json({ error: target.error });
+
+    const conditions = parseConditions(body.conditions);
+    if (!conditions.ok) return res.status(400).json({ error: conditions.error });
+
+    const placement = parsePlacement(body.placement, conditions.value?.setting);
+    if (!placement.ok) return res.status(400).json({ error: placement.error });
+
+    const locale = takeLocale(body, res);
+    if (locale === undefined) return;
+
+    if (!(await checkQuota(req, res))) return;
+
+    const result = await getPlantProfile({
+      ...target.value,
+      conditions: conditions.value,
+      placement: placement.value,
+      climateContext: str(body.climateContext),
+      locale,
+    });
+
+    return res.status(200).json(result);
+  } catch (err) {
+    return handleAiError(res, err, 'plant-profile');
+  }
+});
+
+// ──────────── F5 — POST /v2/ai/interpret-location ────────────
+
+router.post('/interpret-location', async (req: Request, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const parsed = parseInterpretInput(body);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+    const target = parsed.value!;
+
+    // For scope 'area' the caller may pass the already-known general conditions
+    // as the baseline the description is relative to.
+    const generalConditions = parseConditions(body.generalConditions);
+    if (!generalConditions.ok) {
+      return res.status(400).json({ error: `generalConditions: ${generalConditions.error}` });
+    }
+
+    const locale = takeLocale(body, res);
+    if (locale === undefined) return;
+
+    if (!(await checkQuota(req, res))) return;
+
+    const result = await interpretLocation({
+      ...target,
+      generalConditions: generalConditions.value,
+      locale,
+    });
+
+    return res.status(200).json(result);
+  } catch (err) {
+    return handleAiError(res, err, 'interpret-location');
   }
 });
 
@@ -189,6 +342,12 @@ router.post('/care-plan', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'existingReminders must be an array' });
     }
 
+    const conditions = parseConditions(body.conditions);
+    if (!conditions.ok) return res.status(400).json({ error: conditions.error });
+
+    const locale = takeLocale(body, res);
+    if (locale === undefined) return;
+
     if (!(await checkQuota(req, res))) return;
 
     const result = await generateCarePlan({
@@ -196,7 +355,8 @@ router.post('/care-plan', async (req: Request, res: Response) => {
       area: (body.area as Record<string, unknown> | null | undefined) ?? null,
       existingReminders: body.existingReminders as unknown[] | undefined,
       climateContext: str(body.climateContext),
-      locale: str(body.locale) || 'en',
+      conditions: conditions.value,
+      locale,
     });
 
     return res.status(200).json(result);

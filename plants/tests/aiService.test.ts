@@ -1,14 +1,14 @@
 /**
- * Unit tests for the AI service post-processing helpers — the pieces that
- * protect the client from model output it must never trust (cadence clamping,
- * score normalization). Pure functions; no network, no DynamoDB.
+ * Unit tests for the care-plan cadence clamp — the one piece of post-processing
+ * that still lives in aiService (candidate/profile normalisation is covered by
+ * aiNormalize.test.ts).
+ *
+ * This clamp is data-integrity, not cosmetics: the client generates reminder
+ * occurrences by advancing a date cursor by the interval, so a zero-length step
+ * is an infinite loop that freezes the app.
  */
-import {
-  clampCarePlanReminder,
-  normalizeCandidates,
-  normalizeCarePlan,
-} from '../src/services/aiService';
-import { CarePlanReminder, PlantAISuggestion } from '../src/llm/types';
+import { clampCarePlanReminder, normalizeCarePlan } from '../src/services/aiService';
+import { CarePlanReminder } from '../src/llm/types';
 
 function reminder(overrides: Partial<CarePlanReminder>): CarePlanReminder {
   return {
@@ -39,21 +39,14 @@ describe('clampCarePlanReminder (CRITICAL cadence rule)', () => {
   });
 
   it('defaults a null/missing cadence for the chosen pattern to 1', () => {
-    const out = clampCarePlanReminder(reminder({ every_n_weeks: null }));
-    expect(out.every_n_weeks).toBe(1);
+    expect(clampCarePlanReminder(reminder({ every_n_weeks: null })).every_n_weeks).toBe(1);
   });
 
   it('clamps times_per_week into 1-7', () => {
     const base = { pattern_type: 'TIMES_PER_WEEK' as const, every_n_weeks: null };
-    expect(
-      clampCarePlanReminder(reminder({ ...base, times_per_week: 9 })).times_per_week,
-    ).toBe(7);
-    expect(
-      clampCarePlanReminder(reminder({ ...base, times_per_week: 0 })).times_per_week,
-    ).toBe(1);
-    expect(
-      clampCarePlanReminder(reminder({ ...base, times_per_week: 3 })).times_per_week,
-    ).toBe(3);
+    expect(clampCarePlanReminder(reminder({ ...base, times_per_week: 9 })).times_per_week).toBe(7);
+    expect(clampCarePlanReminder(reminder({ ...base, times_per_week: 0 })).times_per_week).toBe(1);
+    expect(clampCarePlanReminder(reminder({ ...base, times_per_week: 3 })).times_per_week).toBe(3);
   });
 
   it('nulls out the field not used by the chosen pattern_type', () => {
@@ -77,54 +70,6 @@ describe('clampCarePlanReminder (CRITICAL cadence rule)', () => {
   });
 });
 
-describe('normalizeCandidates', () => {
-  function candidate(overrides: Partial<PlantAISuggestion>): PlantAISuggestion {
-    return {
-      name: 'Test',
-      species: 'Testus plantus',
-      matchScore: 50,
-      notes: '',
-      watering: '',
-      light: '',
-      otherCare: '',
-      difficulty: 'Easy',
-      heightRange: '',
-      soilType: '',
-      phMin: 6,
-      phMax: 7,
-      phDescriptor: 'neutral',
-      ...overrides,
-    };
-  }
-
-  it('sorts candidates by matchScore descending', () => {
-    const out = normalizeCandidates({
-      candidates: [
-        candidate({ name: 'low', matchScore: 10 }),
-        candidate({ name: 'high', matchScore: 90 }),
-        candidate({ name: 'mid', matchScore: 55 }),
-      ],
-    });
-    expect(out.candidates.map((c) => c.name)).toEqual(['high', 'mid', 'low']);
-  });
-
-  it('clamps matchScore into 0-100 integers', () => {
-    const out = normalizeCandidates({
-      candidates: [
-        candidate({ matchScore: 140 }),
-        candidate({ matchScore: -5 }),
-        candidate({ matchScore: 66.6 }),
-      ],
-    });
-    expect(out.candidates.map((c) => c.matchScore)).toEqual([100, 67, 0]);
-  });
-
-  it('tolerates a missing candidates array', () => {
-    const out = normalizeCandidates({ candidates: undefined as never });
-    expect(out.candidates).toEqual([]);
-  });
-});
-
 describe('normalizeCarePlan', () => {
   it('clamps every reminder and preserves the summary', () => {
     const out = normalizeCarePlan({
@@ -137,5 +82,10 @@ describe('normalizeCarePlan', () => {
     expect(out.plan_summary).toBe('A plan.');
     expect(out.reminders[0].every_n_weeks).toBe(1);
     expect(out.reminders[1].times_per_week).toBe(7);
+  });
+
+  it('tolerates a missing reminders array', () => {
+    const out = normalizeCarePlan({ plan_summary: 'x', reminders: undefined as never });
+    expect(out.reminders).toEqual([]);
   });
 });

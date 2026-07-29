@@ -1,3 +1,21 @@
+locals {
+  use_ses      = var.ses_source_arn != ""
+  display_name = var.display_name != "" ? var.display_name : var.name_prefix
+
+  verification_email_subject = (
+    var.verification_email_subject != ""
+    ? var.verification_email_subject
+    : "${local.display_name}: your verification code"
+  )
+
+  # {####} is substituted by Cognito with the one-time code.
+  verification_email_message = (
+    var.verification_email_message != ""
+    ? var.verification_email_message
+    : "Welcome to ${local.display_name}. Your verification code is {####}\n\nIf you did not create a ${local.display_name} account, you can ignore this email."
+  )
+}
+
 resource "aws_cognito_user_pool" "main" {
   name = "${var.name_prefix}-${var.environment}"
 
@@ -38,9 +56,23 @@ resource "aws_cognito_user_pool" "main" {
     }
   }
 
-  # Keep costs down for dev
+  # COGNITO_DEFAULT (no ses_source_arn) sends from no-reply@verificationemail.com
+  # and is hard-capped at 50 emails/day per AWS account — fine for dev, a
+  # production blocker. Setting ses_source_arn switches to SES so mail comes from
+  # your own verified domain with no such cap.
   email_configuration {
-    email_sending_account = "COGNITO_DEFAULT"
+    email_sending_account  = local.use_ses ? "DEVELOPER" : "COGNITO_DEFAULT"
+    source_arn             = local.use_ses ? var.ses_source_arn : null
+    from_email_address     = local.use_ses && var.from_email_address != "" ? var.from_email_address : null
+    reply_to_email_address = var.reply_to_email_address != "" ? var.reply_to_email_address : null
+  }
+
+  # Brand the message itself. Even on the default AWS sender this is what makes
+  # the email recognisable rather than looking like a phishing attempt.
+  verification_message_template {
+    default_email_option = "CONFIRM_WITH_CODE"
+    email_subject        = local.verification_email_subject
+    email_message        = local.verification_email_message
   }
 
   tags = {

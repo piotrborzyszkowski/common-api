@@ -97,6 +97,52 @@ Other config (Cognito pool/client IDs, table names) is non-secret and passed as
 plain env vars. For any further third-party keys, prefer Secrets Manager (app
 fetches via task role) or SSM `secrets` injection under `/common-api/<env>/*`.
 
+### Cognito email delivery
+
+By default the user pools use Cognito's built-in sender. Verification emails
+then arrive from **`no-reply@verificationemail.com`** — a real AWS-owned domain,
+but one that looks like phishing to users and carries a hard limit:
+
+| | Cognito default (current) | SES (`cognito_ses_source_arn` set) |
+|---|---|---|
+| From address | `no-reply@verificationemail.com` | your own domain |
+| Daily cap | **50 emails/day per AWS account** | SES quota (thousands+) |
+| Deliverability | shared reputation, often spam-foldered | your own reputation |
+
+**The 50/day cap is a production blocker, not a nicety** — past it, sign-ups
+silently stop receiving codes. Fine for dev; switch before any real launch.
+
+The message subject and body are branded per pool regardless of sender
+(`display_name`, e.g. "Plantera: your verification code"), which is most of the
+trust win and costs nothing.
+
+To send from your own domain:
+
+1. **Verify an SES identity** (domain preferred over a single address) in a
+   region Cognito supports for SES email — `us-east-1`, `us-west-2` and
+   `eu-west-1` are the safe choices. It does **not** have to match the region
+   the pools live in, but the ARN must be exact.
+2. **Leave the SES sandbox.** In the sandbox SES will only deliver to addresses
+   you have separately verified, so real sign-ups fail. Request production
+   access in the SES console.
+3. **Add DKIM/SPF records** for the domain, or mail will still land in spam.
+4. **Set the three Terraform variables** and apply:
+   ```hcl
+   cognito_ses_source_arn         = "arn:aws:ses:us-east-1:<account>:identity/nobssoftware.eu"
+   cognito_from_email_address     = "Plantera <no-reply@nobssoftware.eu>"
+   cognito_reply_to_email_address = "support@nobssoftware.eu"   # optional
+   ```
+   They apply to all three pools (plants, chores, common-users) since one
+   verified domain covers them.
+
+Leaving `cognito_ses_source_arn` empty keeps the current behaviour, so this is a
+no-op until you opt in.
+
+Gotcha: Cognito needs permission to send as that identity. AWS normally handles
+this via its service-linked role, but if `terraform apply` fails with an SES
+authorization error, add an identity policy on the SES identity allowing
+`ses:SendEmail`/`ses:SendRawEmail` for principal `cognito-idp.amazonaws.com`.
+
 ## 3. One-time setup
 
 Clone the repo and edit `terraform.tfvars`:

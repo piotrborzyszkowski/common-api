@@ -31,6 +31,14 @@ export interface PlantsAiConfig {
   timeoutMs: number;
   /** Max accepted photoBase64 length in bytes (reject 400 above this). */
   maxPhotoBase64Bytes: number;
+  /**
+   * Longest edge (px) photos are downsized to before being sent to the model.
+   * Aspect ratio is preserved and smaller images are left alone. Vision models
+   * bill by image tiles, so this is the main cost lever per AI call.
+   */
+  maxImageEdge: number;
+  /** JPEG quality (1-100) used when re-encoding a downsized photo. */
+  imageQuality: number;
   /** Shared per-user daily quota across all /v2/ai endpoints. */
   dailyLimit: number;
 }
@@ -64,6 +72,10 @@ export function loadAiConfig(): PlantsAiConfig {
       (process.env.PLANTS_AI_REASONING_EFFORT as PlantsAiConfig['reasoningEffort']) || 'low',
     timeoutMs: int('PLANTS_AI_TIMEOUT_MS', 90_000),
     maxPhotoBase64Bytes: int('PLANTS_AI_MAX_PHOTO_B64_BYTES', 10 * 1024 * 1024),
+    // Clamped so a bad env value can't disable downsizing or produce a
+    // degenerate 1px image.
+    maxImageEdge: Math.min(4096, Math.max(256, int('PLANTS_AI_MAX_IMAGE_EDGE', 2048))),
+    imageQuality: Math.min(100, Math.max(40, int('PLANTS_AI_IMAGE_QUALITY', 80))),
     dailyLimit: int('PLANTS_AI_DAILY_LIMIT', 20),
   };
 
