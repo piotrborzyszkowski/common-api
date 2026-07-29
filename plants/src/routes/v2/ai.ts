@@ -186,7 +186,6 @@ router.post('/identify', async (req: Request, res: Response) => {
       mediaType: photo?.mediaType,
       textNote,
       voiceTranscript,
-      areaName: str(body.areaName),
       areaDescription: str(body.areaDescription),
       climateContext: str(body.climateContext),
       conditions: conditions.value,
@@ -237,7 +236,6 @@ router.post('/suggest', async (req: Request, res: Response) => {
     const result = await suggestPlantsForArea({
       photoBase64: photo?.base64,
       mediaType: photo?.mediaType,
-      areaName: str(body.areaName),
       areaDescription: str(body.areaDescription),
       existingPlants: body.existingPlants as string[] | undefined,
       textNote: str(body.textNote),

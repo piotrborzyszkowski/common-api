@@ -498,7 +498,6 @@ guess a hardiness verdict because a wrong one kills the plant. Show nothing.
   "mediaType": "image/jpeg",      // required iff photoBase64 present
   "textNote": "string",           // optional
   "voiceTranscript": "string",    // optional
-  "areaName": "string",           // optional
   "areaDescription": "string",    // optional
   "conditions": LocalConditions,  // optional — see §5.1
   "climateContext": "string",     // optional legacy free text
@@ -584,8 +583,7 @@ curl -X POST "https://<api-host>/plants/v2/ai/identify" \
 {
   "photoBase64": "<base64>",         // optional — a photo of the AREA
   "mediaType": "image/jpeg",
-  "areaName": "string",
-  "areaDescription": "string",
+  "areaDescription": "string",       // freeform — "front border, near the shed"
   "existingPlants": ["string"],      // avoid duplicating what's there
   "textNote": "string",              // the user's wishes, free text
   "voiceTranscript": "string",
@@ -624,7 +622,7 @@ derivation.
 curl -X POST "https://<api-host>/plants/v2/ai/suggest" \
   -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \
   -d '{
-    "areaName": "Front border",
+    "areaDescription": "Front border",
     "textNote": "something colourful the dog cannot poison itself on",
     "conditions": {
       "setting": "outdoor",

@@ -212,11 +212,7 @@ export function buildIdentifyUserMessage(input: IdentifyPlantInput): string {
   const lines = [`Locale: ${input.locale}`];
   if (input.textNote) lines.push(`User note: ${input.textNote}`);
   if (input.voiceTranscript) lines.push(`Voice transcript: ${input.voiceTranscript}`);
-  if (input.areaName || input.areaDescription) {
-    lines.push(
-      `Location: ${input.areaName || 'unnamed'}${input.areaDescription ? ` — ${input.areaDescription}` : ''}`,
-    );
-  }
+  if (input.areaDescription) lines.push(`Location: ${input.areaDescription}`);
   lines.push(...buildConditionsLines(input.conditions));
   if (input.climateContext) lines.push(`Climate: ${input.climateContext}`);
   lines.push('Identify the plant.');
@@ -263,8 +259,9 @@ ${HARDINESS_RULES}`;
 
 export function buildSuggestUserMessage(input: SuggestPlantsInput): string {
   const lines = [`Locale: ${input.locale}`];
-  lines.push(`Target location: ${input.areaName || 'unspecified — assume a typical home'}`);
-  if (input.areaDescription) lines.push(`Location description: ${input.areaDescription}`);
+  lines.push(
+    `Target location: ${input.areaDescription || 'unspecified — assume a typical home'}`,
+  );
   lines.push(...buildConditionsLines(input.conditions));
   lines.push(...buildPlacementLines(input.placement));
   if (input.existingPlants?.length) {

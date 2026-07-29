@@ -654,7 +654,6 @@ export interface IdentifyPlantInput {
   mediaType?: string;
   textNote?: string;
   voiceTranscript?: string;
-  areaName?: string;
   areaDescription?: string;
   climateContext?: string;
   conditions?: LocalConditions;
@@ -664,7 +663,6 @@ export interface IdentifyPlantInput {
 export interface SuggestPlantsInput {
   photoBase64?: string;
   mediaType?: string;
-  areaName?: string;
   areaDescription?: string;
   existingPlants?: string[];
   textNote?: string;

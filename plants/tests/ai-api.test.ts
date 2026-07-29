@@ -297,7 +297,7 @@ describe('POST /v2/ai/suggest (F2)', () => {
     const res = await request(app)
       .post('/v2/ai/suggest')
       .set('Authorization', `Bearer ${TOKEN}`)
-      .send({ areaName: 'Front border', conditions: OUTDOOR, textNote: 'something low effort' });
+      .send({ areaDescription: 'Front border', conditions: OUTDOOR, textNote: 'something low effort' });
 
     expect(res.status).toBe(200);
     expect(res.body.outcome).toBe('ok');
@@ -313,7 +313,7 @@ describe('POST /v2/ai/suggest (F2)', () => {
       .post('/v2/ai/suggest')
       .set('Authorization', `Bearer ${TOKEN}`)
       .send({
-        areaName: 'Front border',
+        areaDescription: 'Front border',
         conditions: OUTDOOR,
         placement: {
           outdoor: {
