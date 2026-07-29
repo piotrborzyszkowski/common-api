@@ -187,6 +187,11 @@ export type WindowDistance = 'windowsill' | 'within_1m' | '1_to_3m' | 'over_3m';
 export interface IndoorPlacement {
   windowDistance: WindowDistance;
   directSunHours: number; // 0-24
+  /**
+   * The direction the window faces — the way you look when you look out of it.
+   * The indoor equivalent of `OutdoorPlacement.sunDirection`, and unambiguous in
+   * a way an open garden spot is not: a window has exactly one facing.
+   */
   windowDirection?: Compass;
   humidityOverride?: HumidityReading;
   /**
@@ -205,9 +210,20 @@ export interface TemperatureOffset {
 export interface OutdoorPlacement {
   directSunHours: number; // 0-24
   /**
-   * Aspect the spot faces. Optional because plenty of users don't know it, and
-   * `directSunHours` already carries most of the signal — but it materially
-   * improves recommendations when known (N-facing 2 h is not S-facing 2 h).
+   * The direction the spot is **open** to — the side the sun can actually reach
+   * it from, once whatever stands behind it (house, wall, fence, hedge) is
+   * accounted for. A terrace on the south side of a house is `S`; the same
+   * terrace moved to the north side of the same house is `N`.
+   *
+   * Deliberately not "the direction a person standing there faces" — they can
+   * turn around, and the answer must not change. Also not "where the sun is",
+   * asked plainly: in the northern hemisphere that is due south from every spot,
+   * shaded or not, so it carries no information.
+   *
+   * Optional because plenty of users don't know it, and `directSunHours` already
+   * carries most of the signal — but it materially improves recommendations when
+   * known: N-facing 2 h is not S-facing 2 h, since the north spot's two hours are
+   * weak early and late sun while the south spot's include fierce midday sun.
    */
   sunDirection?: Compass;
   windOverride?: WindExposure;
