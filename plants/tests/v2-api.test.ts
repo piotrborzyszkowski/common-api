@@ -1,3 +1,6 @@
+// Must be first: pins the table names the DynamoDB config reads at import time.
+import './helpers/v2TestEnv';
+
 import request from 'supertest';
 import app from '../src/app';
 import { dynamoDb, MAIN_TABLE, AI_PENDING_TABLE } from '../src/config/dynamodb';

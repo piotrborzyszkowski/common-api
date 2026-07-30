@@ -20,6 +20,15 @@ module "plants_dynamodb" {
   gsi_definitions       = var.dynamodb_gsi_definitions
 }
 
+# Photo blobs referenced by synced entities (/v2/sync/blobs). Private bucket —
+# access is only ever granted through presigned URLs issued by plants-api.
+module "plants_blobs" {
+  source = "./modules/plants_blobs"
+
+  environment = var.environment
+  bucket_name = var.plants_sync_blob_bucket_name
+}
+
 module "chores_dynamodb" {
   source = "./modules/chores_dynamodb"
 
@@ -134,6 +143,11 @@ module "ecs" {
   plants_ai_model           = var.plants_ai_model
   plants_openai_secret_arn  = module.plants_secrets.openai_secret_arn
   plants_openai_secret_name = module.plants_secrets.openai_secret_name
+
+  # Plants sync (/v2/sync) — blob bucket and the entitlement product name
+  plants_sync_blob_bucket_name    = module.plants_blobs.bucket_name
+  plants_sync_blob_bucket_arn     = module.plants_blobs.bucket_arn
+  plants_sync_entitlement_product = var.plants_sync_entitlement_product
 
   # Chores DynamoDB
   chores_dynamodb_families_table_name  = module.chores_dynamodb.families_table_name

@@ -1,8 +1,36 @@
-# Cloud Backup & Sync — Design Plan
+# Cloud Backup & Sync — Design
 
-**Status:** proposal / plan only — nothing implemented.
+**Status:** implemented under `/v2/sync` — see
+[`SYNC_API.md`](./SYNC_API.md) for the client contract. Three decisions changed
+while building; they are recorded in §0 and inline where they apply.
 **Scope:** backup + sync of the mobile app's garden data (gardens, areas,
 plants, and future entity types) for paying users, on DynamoDB + S3.
+
+---
+
+## 0. What changed between plan and implementation
+
+1. **No GSI. Pull is a strongly consistent partition query filtered on
+   `version`.** The plan's `USER#<id>#SYNC` index would have been the cheaper
+   read, but a GSI is only *eventually* consistent: an index that lags by one
+   item while `head` already counts it lets a client advance its watermark past
+   a change it never received — silent, permanent, per-device data loss. A user
+   partition is one household's garden, so the filtered read costs a handful of
+   RCUs. If partitions ever grow enough to matter, the escape hatch is feed
+   *pointer* items (`SYNC#V#<version>`) in the same partition — still strongly
+   consistent — not a GSI.
+2. **A push is one `TransactWriteItems`: entity writes *and* the head bump,
+   atomically.** The plan allowed allocating versions first and writing after,
+   relying on the retry path to converge. Doing it atomically removes the window
+   where `head` counts changes that are not yet readable, which is what makes
+   `head` a watermark clients can trust. Cost: a push is capped at 99 entities
+   (DynamoDB's 100-item transaction limit), so large dirty sets are chunked
+   across consecutive check-ins.
+3. **The pre-sync CRUD routes were retrofitted, not deprecated.** §7.1 offered
+   both. Every write in `/v2/areas` and `/v2/plants` now allocates a version
+   through the same helper, so the two write paths cannot drift, and existing
+   accounts are adopted into the feed on first contact instead of needing a
+   migration.
 
 ---
 
@@ -88,19 +116,21 @@ Synced entities reuse the existing item layout and gain sync attributes:
 ```
 PK = USER#<userId>
 SK = <TYPE>#<entityId>        e.g. GARDEN#<uuid>, AREA#<uuid>, PLANT#<uuid>
-version   : number            (per-user global version)
-deleted   : boolean           (tombstone flag; absent = live)
-deletedAt : ISO string        (tombstone only, for GC)
-data      : map               (client payload envelope, see below)
+version    : number           (per-user global version)
+entityType : string           (client-facing type, e.g. "plant")
+deleted    : boolean          (tombstone flag; absent = live)
+deletedAt  : ISO string       (tombstone only, for GC)
+data       : map              (client payload envelope, see below)
 schemaVersion : number        (client payload schema, for forward compat)
-gsi1pk    : USER#<userId>#SYNC
-gsi1sk    : version           (number)
+syncedAt   : ISO string       (server clock, diagnostics only — never ordering)
 ```
 
-- **New GSI** (`gsi1`): partition `USER#<id>#SYNC`, sort key `version`.
-  Pull = `Query gsi1 WHERE gsi1pk = ... AND gsi1sk > :since`, ascending,
-  paginated. The index is *sparse*: quota items, profile, pending-AI etc.
-  never get `gsi1pk`, so they never appear in the feed.
+- **Pull** is `Query PK = USER#<id>` with `FilterExpression
+  attribute_exists(version)` and `ConsistentRead: true`, sorted by version in
+  memory and paged with a version cursor. The filter is what keeps quota,
+  profile and pending-AI items out of the feed — they carry no `version`.
+  ~~New GSI (`gsi1`)~~ — dropped, see §0.1. No new index exists, so no
+  Terraform change to the table was needed beyond what was already there.
 - **Head item**: `PK = USER#<id>`, `SK = SYNC#META`, holding `head`
   (number) plus bookkeeping (`lastCheckinAt`, device ids seen). All pushes
   update it with a **condition expression** (§4.2).
@@ -178,15 +208,19 @@ Server logic:
    lower" case, plus the re-push loop that makes two devices safe.)*
 
 ```jsonc
-// response (case 2)
-{ "head": 44, "applied": { "<id>": 42, "<id2>": 43, "<id3>": 44 }, "changes": [] }
+// response (case 2) — as implemented
+{ "head": 44, "pushApplied": true, "changes": [],
+  "applied": [ { "type": "garden", "id": "…", "version": 42 }, … ] }
 
-// response (case 3)
-{ "head": 44, "applied": {},
+// response (case 3) — as implemented
+{ "head": 44, "pushApplied": false, "reason": "behind", "applied": [],
   "changes": [ { "type": "area", "id": "…", "version": 42, "deleted": false, "data": {…} }, … ],
-  "nextCursor": "…"              // present when more pages remain
+  "nextSince": 43                // present when more pages remain
 }
 ```
+
+`applied` is a list rather than the planned `id → version` map: ids are only
+unique *per type*, so a map keyed by id alone would collide across types.
 
 Worked example (the one from the proposal, extended to two devices):
 
@@ -209,10 +243,16 @@ Worked example (the one from the proposal, extended to two devices):
   `ConditionExpression: head = :expectedHead`. Two racing pushes → one
   wins, the loser gets the conditional failure and is answered as case 3.
   This is the entire concurrency story — no locks.
-- Applying a push: `TransactWriteItems` = N entity puts + the conditional
-  head update (≤100 items/transaction → chunk large pushes, each chunk
-  advancing head with its own condition; a crash between chunks leaves a
-  correct prefix applied and the client resumes on retry).
+- Applying a push: **one** `TransactWriteItems` = N entity writes + the
+  conditional head update. Not chunked into several transactions (§0.2): head
+  must never count a change that is not yet readable, or a second device can
+  mark itself synced through a version it never received. The 100-item
+  transaction limit therefore caps a push at 99 entities, and oversized dirty
+  sets are split across consecutive check-ins by the client (each check-in is
+  itself atomic, so this stays resumable).
+- Entity writes are `Update`, not `Put`: a `Put` would erase server-owned
+  attributes the client does not echo back — the AI analysis on a plant is the
+  live example (§7.2, `serverState`).
 - Idempotency: retries re-send the same entities; they get *new* versions
   and overwrite themselves — harmless by design (upserts, LWW). Version
   gaps from failed transactions are harmless (clients only ever ask
@@ -228,9 +268,17 @@ pull (all pages), applied atomically to local storage.
 ### 4.4 Tombstone retention
 
 Tombstones must outlive the most-stale client. Policy: keep tombstones
-≥ 90 days (TTL attribute), and record `oldestRetainedVersion` in
-`SYNC#META` when GC runs. A client whose `lastSyncedVersion` predates it
-gets the "re-seed" error from §4.1-step-1's family and does a full pull.
+≥ 90 days, and record `oldestRetainedVersion` in `SYNC#META` when GC runs. A
+client whose `lastSyncedVersion` predates it gets `RESEED_REQUIRED` and does a
+full pull — enforced on every check-in and pull.
+
+**Not DynamoDB TTL.** TTL deletes items on its own schedule, outside our code,
+so it could drop a tombstone without anything raising
+`oldestRetainedVersion` — and stale clients would then keep entities the user
+deleted, forever, with no signal. Pruning is instead an explicit
+`pruneTombstones(userId, retentionDays)` that deletes and records the new
+retention floor in one pass. It is implemented and tested but **not yet
+scheduled** (phase 3).
 
 ---
 
@@ -242,26 +290,32 @@ gets the "re-seed" error from §4.1-step-1's family and does a full pull.
 | Reinstall over unsynced data | Same; local data is gone by definition — that's the product pitch for backup. |
 | User downgrades from paid | Stop accepting check-ins (entitlement gate 403). Keep data for a grace period (e.g. 90 days), then delete; document it. |
 | Account deletion (`DELETE /v1/users/me`) | Purge the user's sync partition + S3 prefix. |
-| Payload too big | Per-entity cap; reject the *entity* with a per-item error, not the whole batch. |
+| Payload too big | Per-entity cap (256 KB) → `413 ENTITY_TOO_LARGE` naming the offending index; whole-push caps (99 entities / 3 MB) → `413 PUSH_TOO_LARGE`. |
+| Deeply nested payload | Rejected at 30 levels — DynamoDB refuses documents nested past 32, and the failure would otherwise surface as an opaque 500. |
+| Client type collides with server keyspace | Rejected: `quota`, `profile`, `subscription`, `pending-ai`, `sync`, `catalog`, `user`, `species` are reserved. Without this a client could push `type: "quota"` and rewrite its own AI quota counter. |
 | Duplicate id, different type | Allowed — key is (user, type, id). |
-| Same entity twice in one push | Last occurrence wins; earlier ones are dead weight — validate & collapse server-side. |
+| Same entity twice in one push | Collapsed server-side to its latest value, kept at the position where it first appeared so a batch's referential order (area before the plant pointing at it) survives. A transaction may not touch one key twice, so this is required, not cosmetic. |
 | Client clock wrong | Irrelevant — no timestamps participate in ordering. |
 
 ---
 
 ## 6. API surface (sketch)
 
+## 6. API surface (as built)
+
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/v2/sync/checkin` | The protocol above (push+pull in one trip). |
-| GET | `/v2/sync/changes?since=&cursor=` | Pull-only (first sync, background refresh) — same shape as a case-3 response. |
+| GET | `/v2/sync/changes?since=&limit=` | Pull-only (first sync, background refresh) — same shape as a case-3 response. |
+| GET | `/v2/sync/state` | Head, retention floor and the live limits, for diagnostics. |
 | POST | `/v2/sync/blobs` | Pre-signed S3 upload URL for a new blob. |
 | GET | `/v2/sync/blobs/:blobId` | Pre-signed download URL. |
 
-All behind `cognitoAuthMiddleware` + `requireEntitlement(…)` — this is the
-first feature that genuinely needs entitlement enforcement on (a `backup`
-or `plants` product string; needs the entitlement store from
-`docs/USERS_API.md` to become real, or an interim claim).
+All behind `cognitoAuthMiddleware` + `requireEntitlement('plants-backup')`
+(`SYNC_ENTITLEMENT_PRODUCT`) — this is the first feature that genuinely needs
+entitlement enforcement on. Like the existing `plants` gate it stays inert
+until `ENFORCE_ENTITLEMENTS=true`, which still needs the entitlement store
+from `docs/USERS_API.md` to become real.
 
 ---
 
@@ -272,26 +326,43 @@ or `plants` product string; needs the entitlement store from
 Today the mobile app writes through `POST/PATCH /v2/areas`, `/v2/plants`
 etc., which know nothing about versions. If those endpoints keep writing
 while sync exists, server-side writes would be invisible to the feed and
-devices would drift. Decide one of:
+devices would drift.
 
-- **(Recommended)** The app goes local-first: sync becomes the *only* write
-  path for garden data from the client; existing CRUD write endpoints are
-  deprecated for the mobile client (kept for admin/tests). Server-initiated
-  mutations that remain (e.g. legacy `analysis/decision` applying AI state
-  onto a plant) are routed through the same "assign next version + bump
-  head" helper so they enter the feed like any other change.
-- Or: every existing CRUD write is retrofitted to stamp versions. More
-  churn, same helper, keeps REST semantics — only worth it if the web/API
-  surface must stay writable.
+**Decided: retrofit** (the plan's second option). Every write in
+`createArea`/`updateArea`/`archiveArea`/`createPlant`/`updatePlant`/
+`markPlantPlanted`/`applyAiResultToPlant` goes through
+`commitVersionedWrite`, which allocates the next version and bumps head in the
+same transaction. Two reasons it beat deprecating the routes: the AI flow
+writes to plants server-side and needs the same helper anyway, and accounts
+that already have CRUD-created data keep working — their first check-in
+**adopts** those items into the feed (versions assigned oldest-first) instead
+of requiring a migration.
+
+Users who have never synced have no `SYNC#META`, so the retrofitted writes
+take the unversioned path and behave exactly as before — no cost imposed on
+non-paying users.
+
+The recommendation for the *client* is unchanged: go local-first and treat
+`/v2/sync` as the only write path for garden data.
 
 ### 7.2 Typed items vs. opaque envelope
 
 Server features (legacy analyze, species linking) read typed `PlantItem`
-fields. Plan: keep top-level typed attributes for `area`/`plant` as a
-projection *derived from* `data` at write time (server-side mapper per
-known type; unknown/new types are stored envelope-only). The `data`
-envelope is authoritative for sync round-trips, so adding a client field
-never requires a server deploy.
+fields. Top-level typed attributes for `area`/`plant`/`garden` are kept as a
+projection *derived from* `data` at write time (allow-listed per type in
+`syncTypes.ts`; unknown/new types are stored envelope-only), so adding a
+client field never requires a server deploy.
+
+Two details the implementation had to settle:
+
+- **Merge direction on read.** The wire payload is
+  `{ ...item.data, ...projectedTopLevelFields }` — the projection wins for
+  allow-listed fields. After a sync push the two are identical; after a CRUD
+  write only the top level is fresh, so this single rule makes both write
+  paths correct without the CRUD routes having to rewrite the envelope.
+- **Server-owned fields travel separately.** The AI analysis on a plant is
+  returned as read-only `serverState`, never merged into `data`, and entity
+  writes use `Update` so a client push cannot erase it.
 
 ### 7.3 Per-product counters
 
@@ -302,18 +373,36 @@ and make one app's chatty writes churn another app's sync — not worth it.
 
 ---
 
-## 8. Rollout phases
+## 8. Rollout status
 
-1. **Foundation:** GSI + `SYNC#META` + version-assignment helper;
-   `checkin` with push (case 2) and pull (case 3) unpaginated; entity cap;
-   tombstones; PITR flag in Terraform. Mock-free integration tests against
-   local Dynamo (two simulated devices, the §4.1 worked example verbatim,
-   race on the conditional head).
-2. **Hardening:** pagination + cursors, tombstone TTL/GC + re-seed error,
-   entitlement enforcement, metrics (check-ins, push sizes, conflict-retry
-   rate — that last one tells us if LWW is actually hurting anyone).
-3. **Blobs & extras:** S3 pre-signed blob flow, orphan sweep, optional
-   nightly S3 snapshot export, downgrade grace-period job.
+**Done (phases 1–2, plus the blob flow from phase 3):**
+
+- `SYNC#META`, version allocation, the atomic push, and the
+  strongly-consistent pull with version cursors and pagination.
+- Soft deletes, restore-by-push, `pruneTombstones` + `RESEED_REQUIRED`.
+- Entity/push caps, nesting cap, reserved-type rejection, duplicate collapsing.
+- Retrofitted CRUD writes and first-contact adoption of pre-sync data.
+- Entitlement gate on `plants-backup`; PITR was already enabled on the table.
+- S3 blob bucket (Terraform), presigned upload/download, IAM scoped to
+  `users/*`.
+- Tests: 60 across `tests/sync-api.test.ts` (real DynamoDB Local — the §4.1
+  worked example, the two-device race, adoption, pagination, pruning) and
+  `tests/syncValidation.test.ts` (pure rules, no AWS).
+
+**Not done:**
+
+- **Scheduling `pruneTombstones`** — the function exists; nothing calls it on a
+  timer yet, so retention is not actually enforced in production.
+- **Orphaned-blob sweep** — nothing deletes a blob whose entity stopped
+  referencing it.
+- **Downgrade grace period** — a lapsed subscription gets `403` and the data
+  simply stays; the "keep 90 days, then delete" job in §5 is unimplemented.
+- **Account-deletion purge** — `DELETE /v1/users/me` lives in users-api and
+  does not yet call anything here to drop the sync partition and S3 prefix.
+- **Metrics** — check-in count, push sizes and the conflict-retry rate are not
+  emitted yet; that last number is what would tell us whether LWW is hurting
+  real multi-device users.
+- **Nightly per-user S3 snapshot export** (optional, §3.3).
 
 ## 9. Explicitly out of scope (for now)
 

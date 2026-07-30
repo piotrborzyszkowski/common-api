@@ -35,6 +35,10 @@ Key choices:
   AWS will replace it, with a few minutes of cold start.
 - **DynamoDB on-demand** for both services. Postgres has been removed from
   the codebase.
+- **A private S3 bucket** for photo blobs synced by `/v2/sync`. No public
+  access and no bucket policy: plants-api hands clients presigned URLs scoped
+  to one key under their own prefix. The bucket name must be globally unique,
+  so set `plants_sync_blob_bucket_name` per account before the first apply.
 - **Cognito** user pools issue JWTs that the apps verify locally
   (`aws-jwt-verify`).
 - The **DNS-updater Lambda** watches EventBridge for ECS Task RUNNING events
@@ -297,6 +301,7 @@ override sticks until the next `30-deploy.sh`.
 | Route 53 hosted zone | flat $0.50 | $0.50 |
 | Route 53 queries | first 1B/mo @ $0.40/M; negligible | <$0.10 |
 | DynamoDB on-demand | 6 tables, baseline almost nothing | <$1 |
+| S3 (synced photo blobs) | private bucket, pay per GB stored + requests; empty at rest | <$0.50 |
 | CloudWatch Logs | 14-day retention, low volume | <$1 |
 | ECR storage | 10 images × ~100 MB | <$0.50 |
 | DNS-updater Lambda + EventBridge | free tier | $0 |

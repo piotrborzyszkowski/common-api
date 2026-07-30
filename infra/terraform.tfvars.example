@@ -39,3 +39,13 @@ task_memory = 512
 # Datadog agent sidecar). Off by default.
 # organizer_metrics_enabled = true
 # datadog_agent_host        = "localhost"
+
+# Plants cloud backup & sync (/v2/sync). The bucket holds synced photo blobs and
+# is created by Terraform, so the name must be globally unique across all of
+# S3 — the default will collide outside the original account. Set it per
+# account/environment before the first apply.
+# plants_sync_blob_bucket_name = "plantera-sync-blobs-<account-or-suffix>-dev"
+#
+# Entitlement product required for sync. Only enforced when the plants-api task
+# runs with ENFORCE_ENTITLEMENTS=true.
+# plants_sync_entitlement_product = "plants-backup"

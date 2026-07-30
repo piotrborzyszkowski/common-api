@@ -124,6 +124,19 @@ variable "dynamodb_gsi_definitions" {
   default = []
 }
 
+# Plants cloud backup & sync (/v2/sync)
+variable "plants_sync_blob_bucket_name" {
+  description = "Bucket for synced photo blobs. Must be globally unique — include the account or environment when overriding."
+  type        = string
+  default     = "plantera-sync-blobs-dev"
+}
+
+variable "plants_sync_entitlement_product" {
+  description = "Entitlement product required for cloud backup. Only enforced when ENFORCE_ENTITLEMENTS=true."
+  type        = string
+  default     = "plants-backup"
+}
+
 # Chores DynamoDB
 variable "chores_families_table_name" {
   description = "Name for the chores families DynamoDB table"
