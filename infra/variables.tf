@@ -126,9 +126,9 @@ variable "dynamodb_gsi_definitions" {
 
 # Plants cloud backup & sync (/v2/sync)
 variable "plants_sync_blob_bucket_name" {
-  description = "Bucket for synced photo blobs. Must be globally unique — include the account or environment when overriding."
+  description = "Bucket for synced photo blobs. Empty (default) derives a name unique to this AWS account and environment — see modules/plants_blobs. Set explicitly only if a specific bucket name is required."
   type        = string
-  default     = "plantera-sync-blobs-dev"
+  default     = ""
 }
 
 variable "plants_sync_entitlement_product" {

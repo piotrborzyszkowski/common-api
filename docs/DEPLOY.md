@@ -37,8 +37,9 @@ Key choices:
   the codebase.
 - **A private S3 bucket** for photo blobs synced by `/v2/sync`. No public
   access and no bucket policy: plants-api hands clients presigned URLs scoped
-  to one key under their own prefix. The bucket name must be globally unique,
-  so set `plants_sync_blob_bucket_name` per account before the first apply.
+  to one key under their own prefix. The bucket name is derived from the AWS
+  account id and environment by default, so it needs no manual setup; set
+  `plants_sync_blob_bucket_name` only if a specific name is required.
 - **Cognito** user pools issue JWTs that the apps verify locally
   (`aws-jwt-verify`).
 - The **DNS-updater Lambda** watches EventBridge for ECS Task RUNNING events

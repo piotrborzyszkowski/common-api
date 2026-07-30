@@ -9,11 +9,26 @@
 # photo becomes a new blobId), so versioning would only accumulate cost. The
 # durability story for blobs is S3 itself; the DynamoDB entities that reference
 # them are covered by point-in-time recovery on the main table.
+data "aws_caller_identity" "current" {}
+
+locals {
+  # S3 bucket names are globally unique across all of AWS, not just this
+  # account, so a plain "plantera-sync-blobs-dev" collides the moment a second
+  # account runs this module. Folding in the account id makes the default
+  # unique without anyone having to pick a name by hand; var.bucket_name still
+  # overrides it for a caller that wants a specific name.
+  blobs_bucket_name = (
+    var.bucket_name != null && var.bucket_name != "" ?
+    var.bucket_name :
+    "plantera-sync-blobs-${data.aws_caller_identity.current.account_id}-${var.environment}"
+  )
+}
+
 resource "aws_s3_bucket" "blobs" {
-  bucket = var.bucket_name
+  bucket = local.blobs_bucket_name
 
   tags = {
-    Name = "${var.bucket_name}-${var.environment}"
+    Name = local.blobs_bucket_name
   }
 }
 
