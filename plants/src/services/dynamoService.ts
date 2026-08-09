@@ -7,6 +7,7 @@ import {
   QueryCommand,
 } from '@aws-sdk/lib-dynamodb';
 import { dynamoDb, MAIN_TABLE, AI_PENDING_TABLE } from '../config/dynamodb';
+import { commitVersionedWrite } from './syncService';
 
 // ──────────────────────────── Key helpers ────────────────────────────
 
@@ -25,6 +26,57 @@ export const keys = {
     SK: `PENDING_AI#${plantId}`,
   }),
 };
+
+// ──────────────────────────── Sync bookkeeping ────────────────────────────
+
+/**
+ * The CRUD routes below predate /v2/sync. If they wrote without a version, a
+ * REST edit would be invisible to every synced device and the two write paths
+ * would drift apart — so each write runs through commitVersionedWrite, which
+ * allocates the next version and bumps the user's head in the same
+ * transaction. Users who have never synced have no head to bump and are
+ * written exactly as before (`version === null`); their first check-in adopts
+ * whatever they already had.
+ */
+interface UpdateSpec {
+  UpdateExpression: string;
+  ExpressionAttributeNames: Record<string, string>;
+  ExpressionAttributeValues: Record<string, unknown>;
+}
+
+function withSyncAttrs(
+  spec: UpdateSpec,
+  entityType: string,
+  version: number | null,
+  now: string,
+): UpdateSpec {
+  if (version === null) return spec;
+  return {
+    UpdateExpression: `${spec.UpdateExpression}, #syncVersion = :syncVersion, #syncEntityType = :syncEntityType, #syncedAt = :syncedAt`,
+    ExpressionAttributeNames: {
+      ...spec.ExpressionAttributeNames,
+      '#syncVersion': 'version',
+      '#syncEntityType': 'entityType',
+      '#syncedAt': 'syncedAt',
+    },
+    ExpressionAttributeValues: {
+      ...spec.ExpressionAttributeValues,
+      ':syncVersion': version,
+      ':syncEntityType': entityType,
+      ':syncedAt': now,
+    },
+  };
+}
+
+function withSyncFields(
+  item: Record<string, unknown>,
+  entityType: string,
+  version: number | null,
+  now: string,
+): Record<string, unknown> {
+  if (version === null) return item;
+  return { ...item, version, entityType, syncedAt: now };
+}
 
 // ──────────────────────────── User Profile ────────────────────────────
 
@@ -89,7 +141,9 @@ export async function createArea(
     updatedAt: now,
   };
 
-  await dynamoDb.send(new PutCommand({ TableName: MAIN_TABLE, Item: item }));
+  await commitVersionedWrite(userId, (version) => [
+    { Put: { TableName: MAIN_TABLE, Item: withSyncFields(item, 'area', version, now) } },
+  ]);
   return item as AreaItem;
 }
 
@@ -101,18 +155,23 @@ export async function getArea(userId: string, areaId: string): Promise<AreaItem 
 }
 
 export async function listAreas(userId: string, includeArchived = false): Promise<AreaItem[]> {
+  // Soft-deleted entities are tombstones for the sync feed, not rows this API
+  // should keep serving.
+  const filters = ['attribute_not_exists(#deleted)'];
+  const values: Record<string, unknown> = { ':pk': `USER#${userId}`, ':sk': 'AREA#' };
+
+  if (!includeArchived) {
+    filters.push('isArchived = :archived');
+    values[':archived'] = false;
+  }
+
   const result = await dynamoDb.send(
     new QueryCommand({
       TableName: MAIN_TABLE,
       KeyConditionExpression: 'PK = :pk AND begins_with(SK, :sk)',
-      ExpressionAttributeValues: {
-        ':pk': `USER#${userId}`,
-        ':sk': 'AREA#',
-        ...(includeArchived ? {} : { ':archived': false }),
-      },
-      ...(includeArchived
-        ? {}
-        : { FilterExpression: 'isArchived = :archived' }),
+      ExpressionAttributeValues: values,
+      FilterExpression: filters.join(' AND '),
+      ExpressionAttributeNames: { '#deleted': 'deleted' },
     }),
   );
   return (result.Items || []) as AreaItem[];
@@ -139,34 +198,56 @@ export async function updateArea(
     }
   }
 
-  const result = await dynamoDb.send(
-    new UpdateCommand({
-      TableName: MAIN_TABLE,
-      Key: keys.area(userId, areaId),
-      UpdateExpression: `SET ${expressions.join(', ')}`,
-      ExpressionAttributeNames: names,
-      ExpressionAttributeValues: values,
-      ReturnValues: 'ALL_NEW',
-    }),
-  );
-  return result.Attributes as AreaItem;
+  // TransactWriteItems returns no attributes, so the updated item is re-read
+  // rather than taken from ReturnValues.
+  const now = values[':updatedAt'] as string;
+  await commitVersionedWrite(userId, (version) => [
+    {
+      Update: {
+        TableName: MAIN_TABLE,
+        Key: keys.area(userId, areaId),
+        ...withSyncAttrs(
+          {
+            UpdateExpression: `SET ${expressions.join(', ')}`,
+            ExpressionAttributeNames: names,
+            ExpressionAttributeValues: values,
+          },
+          'area',
+          version,
+          now,
+        ),
+      },
+    },
+  ]);
+
+  return getArea(userId, areaId);
 }
 
 export async function archiveArea(userId: string, areaId: string): Promise<AreaItem | null> {
   const existing = await getArea(userId, areaId);
   if (!existing) return null;
 
-  const result = await dynamoDb.send(
-    new UpdateCommand({
-      TableName: MAIN_TABLE,
-      Key: keys.area(userId, areaId),
-      UpdateExpression: 'SET isArchived = :val, #updatedAt = :now',
-      ExpressionAttributeNames: { '#updatedAt': 'updatedAt' },
-      ExpressionAttributeValues: { ':val': true, ':now': new Date().toISOString() },
-      ReturnValues: 'ALL_NEW',
-    }),
-  );
-  return result.Attributes as AreaItem;
+  const now = new Date().toISOString();
+  await commitVersionedWrite(userId, (version) => [
+    {
+      Update: {
+        TableName: MAIN_TABLE,
+        Key: keys.area(userId, areaId),
+        ...withSyncAttrs(
+          {
+            UpdateExpression: 'SET isArchived = :val, #updatedAt = :now',
+            ExpressionAttributeNames: { '#updatedAt': 'updatedAt' },
+            ExpressionAttributeValues: { ':val': true, ':now': now },
+          },
+          'area',
+          version,
+          now,
+        ),
+      },
+    },
+  ]);
+
+  return getArea(userId, areaId);
 }
 
 // ──────────────────────────── Plants ────────────────────────────
@@ -218,7 +299,9 @@ export async function createPlant(
     updatedAt: now,
   };
 
-  await dynamoDb.send(new PutCommand({ TableName: MAIN_TABLE, Item: item }));
+  await commitVersionedWrite(userId, (version) => [
+    { Put: { TableName: MAIN_TABLE, Item: withSyncFields(item, 'plant', version, now) } },
+  ]);
   return item as PlantItem;
 }
 
@@ -241,17 +324,20 @@ export async function listPlants(userId: string, statusFilter?: string): Promise
     exprValues[':statusVal'] = statusFilter;
   }
 
+  const filters = ['attribute_not_exists(#deleted)'];
+  const names: Record<string, string> = { '#deleted': 'deleted' };
+  if (filterExpr) {
+    filters.push(filterExpr);
+    names['#status'] = 'status';
+  }
+
   const result = await dynamoDb.send(
     new QueryCommand({
       TableName: MAIN_TABLE,
       KeyConditionExpression: 'PK = :pk AND begins_with(SK, :sk)',
       ExpressionAttributeValues: exprValues,
-      ...(filterExpr
-        ? {
-            FilterExpression: filterExpr,
-            ExpressionAttributeNames: { '#status': 'status' },
-          }
-        : {}),
+      FilterExpression: filters.join(' AND '),
+      ExpressionAttributeNames: names,
     }),
   );
   return (result.Items || []) as PlantItem[];
@@ -278,17 +364,27 @@ export async function updatePlant(
     }
   }
 
-  const result = await dynamoDb.send(
-    new UpdateCommand({
-      TableName: MAIN_TABLE,
-      Key: keys.plant(userId, plantId),
-      UpdateExpression: `SET ${expressions.join(', ')}`,
-      ExpressionAttributeNames: names,
-      ExpressionAttributeValues: values,
-      ReturnValues: 'ALL_NEW',
-    }),
-  );
-  return result.Attributes as PlantItem;
+  const now = values[':updatedAt'] as string;
+  await commitVersionedWrite(userId, (version) => [
+    {
+      Update: {
+        TableName: MAIN_TABLE,
+        Key: keys.plant(userId, plantId),
+        ...withSyncAttrs(
+          {
+            UpdateExpression: `SET ${expressions.join(', ')}`,
+            ExpressionAttributeNames: names,
+            ExpressionAttributeValues: values,
+          },
+          'plant',
+          version,
+          now,
+        ),
+      },
+    },
+  ]);
+
+  return getPlant(userId, plantId);
 }
 
 export async function markPlantPlanted(userId: string, plantId: string): Promise<PlantItem | null> {
@@ -298,17 +394,26 @@ export async function markPlantPlanted(userId: string, plantId: string): Promise
   if (existing.status === 'removed') return null;
 
   const now = new Date().toISOString();
-  const result = await dynamoDb.send(
-    new UpdateCommand({
-      TableName: MAIN_TABLE,
-      Key: keys.plant(userId, plantId),
-      UpdateExpression: 'SET #status = :status, plantedAt = :now, #updatedAt = :now',
-      ExpressionAttributeNames: { '#status': 'status', '#updatedAt': 'updatedAt' },
-      ExpressionAttributeValues: { ':status': 'planted', ':now': now },
-      ReturnValues: 'ALL_NEW',
-    }),
-  );
-  return result.Attributes as PlantItem;
+  await commitVersionedWrite(userId, (version) => [
+    {
+      Update: {
+        TableName: MAIN_TABLE,
+        Key: keys.plant(userId, plantId),
+        ...withSyncAttrs(
+          {
+            UpdateExpression: 'SET #status = :status, plantedAt = :now, #updatedAt = :now',
+            ExpressionAttributeNames: { '#status': 'status', '#updatedAt': 'updatedAt' },
+            ExpressionAttributeValues: { ':status': 'planted', ':now': now },
+          },
+          'plant',
+          version,
+          now,
+        ),
+      },
+    },
+  ]);
+
+  return getPlant(userId, plantId);
 }
 
 // ──────────────────────────── Quota ────────────────────────────
@@ -479,18 +584,28 @@ export async function applyAiResultToPlant(
     // Ignore — state may already exist
   }
 
-  const result = await dynamoDb.send(
-    new UpdateCommand({
-      TableName: MAIN_TABLE,
-      Key: keys.plant(userId, plantId),
-      UpdateExpression: `SET ${expressions.join(', ')}`,
-      ExpressionAttributeNames: names,
-      ExpressionAttributeValues: values,
-      ReturnValues: 'ALL_NEW',
-    }),
-  );
+  // The analysis is server-owned state, but it is still a change to the plant:
+  // version it so synced devices receive it as `serverState`.
+  await commitVersionedWrite(userId, (version) => [
+    {
+      Update: {
+        TableName: MAIN_TABLE,
+        Key: keys.plant(userId, plantId),
+        ...withSyncAttrs(
+          {
+            UpdateExpression: `SET ${expressions.join(', ')}`,
+            ExpressionAttributeNames: names,
+            ExpressionAttributeValues: values,
+          },
+          'plant',
+          version,
+          now,
+        ),
+      },
+    },
+  ]);
 
-  return result.Attributes as PlantItem;
+  return getPlant(userId, plantId);
 }
 
 // ──────────────────────────── Catalog (Species) ────────────────────────────

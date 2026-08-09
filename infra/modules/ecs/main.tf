@@ -178,9 +178,26 @@ resource "aws_iam_role_policy" "ecs_task_organizer_flags_s3" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Allow"
-      Action = ["s3:GetObject"]
+      Effect   = "Allow"
+      Action   = ["s3:GetObject"]
       Resource = var.organizer_flags_s3_key != "" ? "arn:aws:s3:::${var.organizer_flags_s3_bucket}/${var.organizer_flags_s3_key}" : "arn:aws:s3:::${var.organizer_flags_s3_bucket}/organizer/api/${var.environment}/*"
+    }]
+  })
+}
+
+# Synced photo blobs. The task role only ever signs URLs and heads objects for
+# the caller's own prefix, so it needs no s3:DeleteObject and no ListBucket:
+# blobs are immutable, and orphan cleanup is a separate maintenance concern.
+resource "aws_iam_role_policy" "ecs_task_plants_sync_blobs" {
+  name = "common-api-${var.environment}-plants-sync-blobs"
+  role = aws_iam_role.ecs_task.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["s3:PutObject", "s3:GetObject"]
+      Resource = "${var.plants_sync_blob_bucket_arn}/users/*"
     }]
   })
 }
@@ -247,6 +264,10 @@ resource "aws_ecs_task_definition" "app" {
         { name = "PLANTS_AI_PROVIDER", value = "openai" },
         { name = "PLANTS_AI_MODEL", value = var.plants_ai_model },
         { name = "PLANTS_AI_API_KEY_SECRET_ID", value = var.plants_openai_secret_name },
+        # Cloud backup & sync (/v2/sync). Without the bucket the sync endpoints
+        # still work — only the blob endpoints report 503.
+        { name = "SYNC_BLOB_BUCKET", value = var.plants_sync_blob_bucket_name },
+        { name = "SYNC_ENTITLEMENT_PRODUCT", value = var.plants_sync_entitlement_product },
       ]
 
       logConfiguration = local.log_config

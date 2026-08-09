@@ -152,6 +152,18 @@ variable "plants_openai_secret_name" {
   type = string
 }
 
+variable "plants_sync_blob_bucket_name" {
+  type = string
+}
+
+variable "plants_sync_blob_bucket_arn" {
+  type = string
+}
+
+variable "plants_sync_entitlement_product" {
+  type = string
+}
+
 variable "organizer_openai_secret_arn" {
   type = string
 }

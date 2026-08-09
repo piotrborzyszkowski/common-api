@@ -12,6 +12,8 @@ Companion documents:
 |---|---|
 | [`AI_API.md`](./AI_API.md) | **Full AI contract (v4).** Read it before implementing identify / suggest / plant-profile / interpret-location / care-plan. |
 | [`AI_V4_DESIGN.md`](./AI_V4_DESIGN.md) | Why the AI schema looks the way it does; rejected alternatives; deferred work. |
+| [`SYNC_API.md`](./SYNC_API.md) | **Cloud backup & multi-device sync (`/v2/sync`).** Read it before making the app local-first: the version protocol, what to persist, error codes, photo blobs. |
+| [`SYNC_BACKUP_DESIGN.md`](./SYNC_BACKUP_DESIGN.md) | Why sync works the way it does; what is deliberately out of scope. |
 | [`../../docs/USERS_API.md`](../../docs/USERS_API.md) | The future shared auth service (not deployed — see §3.5). |
 
 ---
@@ -353,6 +355,33 @@ interface CatalogSpeciesItem {
 still exist and are backed by a **stub** pipeline. They are legacy — build
 against `/v2/ai/*` instead.
 
+### 4.5 Cloud backup & sync (`/v2/sync`)
+
+For paying users, garden data (gardens, areas, plants, and any entity type you
+invent) backs up to the server and syncs across devices through a per-user
+version feed. Full contract in [`SYNC_API.md`](./SYNC_API.md) — read it before
+building; the essentials:
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/v2/sync/checkin` | Push local changes and/or pull remote ones in one round trip |
+| GET | `/v2/sync/changes?since=&limit=` | Pull only — first sync and background refresh |
+| GET | `/v2/sync/state` | Current head plus the live limits; read caps from here, don't hard-code |
+| POST | `/v2/sync/blobs` | Presigned upload slot for a photo |
+| GET | `/v2/sync/blobs/:blobId` | Presigned download URL |
+
+- Send the server head you last synced through (`lastSyncedVersion`). Equal to
+  ours ⇒ your push is accepted and stamped with versions. Behind ⇒ the push is
+  **refused** and you get what you're missing; merge, then push again.
+- Order everything by `version`. Never by a timestamp — no clock, yours or ours,
+  participates in ordering.
+- Deletes are soft and versioned, so they sync like any other change.
+- These routes gate on the **`plants-backup`** product, not `plants`. Same
+  inert-until-`ENFORCE_ENTITLEMENTS` behaviour as §4, but a user entitled to
+  `plants` is not automatically entitled to backup.
+- The endpoints in §4.1–4.2 keep working and are versioned too, so an account
+  that predates sync is adopted into the feed automatically on first check-in.
+
 ---
 
 ## 5. AI endpoints (contract v4)
@@ -507,6 +536,15 @@ identical.
 - [ ] `rainfallSufficientWhenEstablished` suppresses routine outdoor watering.
 - [ ] Re-check a hard promise ("pet-safe") client-side: unknown values are not filtered.
 
+**Sync** (full checklist in [`SYNC_API.md`](./SYNC_API.md) §10)
+- [ ] `lastSyncedVersion` persisted, advanced only after a pull is applied in full.
+- [ ] Dirty set persisted; entries cleared only when they come back in `applied`.
+- [ ] `pushApplied: false` triggers merge + re-push, not an error dialog.
+- [ ] Ordering by `version` everywhere; `syncedAt` is display-only.
+- [ ] `serverState` (AI analysis) stored, rendered, and never echoed back in `data`.
+- [ ] Blobs uploaded before the check-in that references them.
+- [ ] `409 RESEED_REQUIRED` implemented — it will happen after a support restore.
+
 ---
 
 ## 7. Known gaps and open questions
@@ -529,3 +567,12 @@ identical.
    may not be in the catalog at all. Needs a product decision.
 7. **CloudFront reaches the origin over plain HTTP** (no ALB/origin cert yet).
    Fine behind CloudFront; never point a client at the origin IP directly.
+8. **Sync has no real-time channel** — the client checks in on foreground, after
+   local edits and on reconnect. Fine for a gardening app, but if the product
+   wants live multi-device updates, that's a separate build.
+9. **Sync conflicts are last-writer-wins per entity**, with no field-level
+   merge: two devices editing one plant means one version of that plant wins
+   whole. Decide whether the UI should say anything when that happens.
+10. **Blob storage must be enabled per environment** (`SYNC_BLOB_BUCKET`).
+    Where it isn't, `/v2/sync/blobs` answers `503` and photo sync has to be
+    hidden — confirm which environments have it before building the UI.
