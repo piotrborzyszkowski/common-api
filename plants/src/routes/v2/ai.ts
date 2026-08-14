@@ -6,11 +6,16 @@
  *   POST /v2/ai/plant-profile  — full care profile for one named plant
  *   POST /v2/ai/interpret-location — free-text description → structured conditions
  *   POST /v2/ai/care-plan      — generate a reminder schedule for one plant
+ *   POST /v2/ai/transcribe     — voice note → editable text
  *
- * All endpoints sit behind Cognito auth and a shared per-user daily quota (the
- * cost-control gate for the most expensive feature in the product).
+ * All endpoints sit behind Cognito auth. The first five share one per-user daily
+ * quota counted in CALLS (the cost-control gate for the most expensive feature in
+ * the product). /transcribe is metered separately, in SECONDS OF AUDIO per day:
+ * dictating a description is a precursor to an identify or suggest call that
+ * already costs a call, so charging it against the same pool would make one user
+ * action cost two units and price voice input as a luxury.
  *
- * Ordering inside each handler is deliberate: cheap validation → photo
+ * Ordering inside each handler is deliberate: cheap validation → photo/audio
  * preprocessing → quota → model call. Nothing that can fail on the client's
  * input is allowed to consume quota.
  *
@@ -30,6 +35,7 @@ import {
   identifyPlant,
   interpretLocation,
   suggestPlantsForArea,
+  transcribeAudio,
 } from '../../services/aiService';
 import { loadAiConfig } from '../../config/ai';
 import { logger } from '../../config/logger';
@@ -42,6 +48,8 @@ import {
   parseProfileTarget,
 } from '../../llm/validation';
 import { downsizePhoto, ImageDecodeError, ProcessedPhoto } from '../../services/imageService';
+import { AudioContainer, AudioDecodeError, measureAudio } from '../../services/audioService';
+import { AudioMediaType, TranscribePurpose } from '../../llm/types';
 
 const router = Router();
 router.use(cognitoAuthMiddleware);
@@ -49,6 +57,22 @@ router.use(requireEntitlement('plants'));
 
 const ALLOWED_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const AI_QUOTA_RESOURCE = 'AI_V2';
+/** Separate meter, separate key: seconds of audio, not calls. */
+const TRANSCRIBE_QUOTA_RESOURCE = 'AI_TRANSCRIBE_SECONDS_V2';
+
+/**
+ * What the clients actually record (expo-audio, RecordingPresets.HIGH_QUALITY):
+ * MPEG-4/AAC on iOS and Android, WebM/Opus on web. `audio/m4a` is the same
+ * container under the name some clients label it with. Anything else is rejected
+ * rather than sniffed from the bytes.
+ */
+const AUDIO_MEDIA_TYPES: Record<string, { mediaType: AudioMediaType; container: AudioContainer }> =
+  {
+    'audio/mp4': { mediaType: 'audio/mp4', container: 'mp4' },
+    'audio/m4a': { mediaType: 'audio/mp4', container: 'mp4' },
+    'audio/x-m4a': { mediaType: 'audio/mp4', container: 'mp4' },
+    'audio/webm': { mediaType: 'audio/webm', container: 'webm' },
+  };
 
 /**
  * Validates the optional photo fields shared by identify/suggest.
@@ -137,8 +161,8 @@ async function checkQuota(req: Request, res: Response): Promise<boolean> {
 }
 
 function handleAiError(res: Response, err: unknown, endpoint: string): Response {
-  // A photo we cannot decode is the client's problem, not an upstream failure.
-  if (err instanceof ImageDecodeError) {
+  // Media we cannot decode is the client's problem, not an upstream failure.
+  if (err instanceof ImageDecodeError || err instanceof AudioDecodeError) {
     return res.status(400).json({ error: err.message });
   }
   if (err instanceof AiRefusalError) {
@@ -362,6 +386,154 @@ router.post('/care-plan', async (req: Request, res: Response) => {
     return res.status(200).json(result);
   } catch (err) {
     return handleAiError(res, err, 'care-plan');
+  }
+});
+
+// ──────────────────── F6 — POST /v2/ai/transcribe ────────────────────
+
+/**
+ * Validates the audio fields. Returns the resolved container, or an error message.
+ *
+ * `durationSeconds` is accepted but never believed: the client knows it from the
+ * recorder, which makes it a useful hint and a useless meter. What gets charged
+ * is measured from the file — see audioService.
+ */
+interface ParsedAudio {
+  base64: string;
+  mediaType: AudioMediaType;
+  container: AudioContainer;
+  /** The client's `durationSeconds` — a hint, never the billed length. */
+  claimedSeconds?: number;
+  purpose?: TranscribePurpose;
+}
+
+function parseAudio(
+  body: Record<string, unknown>,
+): { ok: true; value: ParsedAudio } | { ok: false; error: string } {
+  const { audioBase64, mediaType, durationSeconds, purpose } = body;
+
+  if (typeof audioBase64 !== 'string' || audioBase64.length === 0) {
+    return { ok: false, error: 'audioBase64 must be a non-empty base64 string' };
+  }
+  const maxBytes = loadAiConfig().maxAudioBase64Bytes;
+  if (audioBase64.length > maxBytes) {
+    return {
+      ok: false,
+      error: `audioBase64 exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit`,
+    };
+  }
+
+  const resolved = typeof mediaType === 'string' ? AUDIO_MEDIA_TYPES[mediaType] : undefined;
+  if (!resolved) {
+    return {
+      ok: false,
+      error: `mediaType is required and must be one of: ${Object.keys(AUDIO_MEDIA_TYPES).join(', ')}`,
+    };
+  }
+
+  if (
+    durationSeconds !== undefined &&
+    (typeof durationSeconds !== 'number' || !Number.isFinite(durationSeconds) || durationSeconds < 0)
+  ) {
+    return { ok: false, error: 'durationSeconds must be a non-negative number' };
+  }
+
+  if (purpose !== undefined && purpose !== 'have' && purpose !== 'want') {
+    return { ok: false, error: 'purpose must be one of: have, want' };
+  }
+
+  return {
+    ok: true,
+    value: {
+      base64: audioBase64,
+      mediaType: resolved.mediaType,
+      container: resolved.container,
+      claimedSeconds: durationSeconds as number | undefined,
+      purpose: purpose as TranscribePurpose | undefined,
+    },
+  };
+}
+
+router.post('/transcribe', async (req: Request, res: Response) => {
+  const cfg = loadAiConfig();
+  let charged = 0;
+
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const audio = parseAudio(body);
+    if (!audio.ok) return res.status(400).json({ error: audio.error });
+
+    const locale = takeLocale(body, res);
+    if (locale === undefined) return;
+
+    // Decode and measure before the quota gate: undecodable audio is a client
+    // error and must not cost the user any of their allowance.
+    const measured = measureAudio(
+      audio.value.base64,
+      audio.value.container,
+      audio.value.claimedSeconds,
+    );
+    if (measured.seconds > cfg.maxAudioSeconds) {
+      return res.status(400).json({
+        error: `Recording is longer than the ${cfg.maxAudioSeconds}s limit`,
+      });
+    }
+    if (measured.source === 'estimated') {
+      // Worth watching: it means a container reached us with no duration in it,
+      // and the charge fell back to an approximation.
+      logger.info('Audio duration estimated from byte length', {
+        endpoint: 'transcribe',
+        mediaType: audio.value.mediaType,
+        bytes: Math.floor((audio.value.base64.length * 3) / 4),
+        seconds: Number(measured.seconds.toFixed(1)),
+      });
+    }
+
+    // Charged in whole seconds so the meter is legible to a human reading the
+    // quota row, and rounded up so a burst of 0.4 s taps cannot be free.
+    charged = Math.max(1, Math.ceil(measured.seconds));
+    const quota = await dynamo.checkAndIncrementQuota(
+      req.userId,
+      TRANSCRIBE_QUOTA_RESOURCE,
+      cfg.transcribeDailySeconds,
+      charged,
+    );
+    if (!quota.allowed) {
+      charged = 0;
+      return res.status(429).json({
+        error: 'Daily voice transcription limit exceeded',
+        used: quota.used,
+        limit: quota.limit,
+        unit: 'seconds',
+      });
+    }
+
+    const result = await transcribeAudio({
+      audio: measured.buffer,
+      mediaType: audio.value.mediaType,
+      durationSeconds: measured.seconds,
+      purpose: audio.value.purpose,
+      locale,
+    });
+
+    return res.status(200).json(result);
+  } catch (err) {
+    // The user got no transcript out of an upstream failure, so give the seconds
+    // back. A refusal (422) is not refunded: the engine did the work and rejected
+    // the recording. Best-effort — a failed refund must not mask the real error.
+    if (charged > 0 && !(err instanceof AiRefusalError)) {
+      try {
+        await dynamo.releaseQuota(req.userId, TRANSCRIBE_QUOTA_RESOURCE, charged);
+      } catch (refundErr) {
+        logger.warn('Failed to release transcription quota', {
+          userId: req.userId,
+          seconds: charged,
+          error: (refundErr as Error).message,
+        });
+      }
+    }
+    return handleAiError(res, err, 'transcribe');
   }
 });
 

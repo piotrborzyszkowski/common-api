@@ -313,21 +313,43 @@ export async function markPlantPlanted(userId: string, plantId: string): Promise
 
 // ──────────────────────────── Quota ────────────────────────────
 
+/**
+ * Reserves `amount` units of a per-user, per-day allowance, atomically.
+ *
+ * `amount` exists because not every allowance counts calls: /v2/ai/transcribe is
+ * metered in seconds of audio, so one request can consume 12 units. The
+ * conditional update is what makes that safe under concurrency — the check and
+ * the increment are one operation, so two simultaneous requests cannot both pass
+ * a limit that only one of them fits under.
+ *
+ * The condition compares against `dailyLimit - amount` rather than the limit,
+ * because DynamoDB cannot do arithmetic in a ConditionExpression. For the default
+ * amount of 1 that is exactly the old `used < limit`.
+ */
 export async function checkAndIncrementQuota(
   userId: string,
   resource: string,
   dailyLimit: number,
+  amount = 1,
 ): Promise<{ allowed: boolean; used: number; limit: number }> {
   const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const key = keys.quota(userId, resource, day);
+  const headroom = dailyLimit - amount;
+
+  // A single request larger than the whole allowance can never be admitted; skip
+  // the write rather than sending a condition that cannot hold.
+  if (headroom < 0) {
+    const existing = await dynamoDb.send(new GetCommand({ TableName: MAIN_TABLE, Key: key }));
+    return { allowed: false, used: (existing.Item?.used as number) || 0, limit: dailyLimit };
+  }
 
   try {
     const result = await dynamoDb.send(
       new UpdateCommand({
         TableName: MAIN_TABLE,
         Key: key,
-        UpdateExpression: 'SET #used = if_not_exists(#used, :zero) + :one, #limit = :limit, #resource = :resource, #day = :day',
-        ConditionExpression: 'attribute_not_exists(#used) OR #used < :limit',
+        UpdateExpression: 'SET #used = if_not_exists(#used, :zero) + :amount, #limit = :limit, #resource = :resource, #day = :day',
+        ConditionExpression: 'attribute_not_exists(#used) OR #used <= :headroom',
         ExpressionAttributeNames: {
           '#used': 'used',
           '#limit': 'limit',
@@ -336,7 +358,8 @@ export async function checkAndIncrementQuota(
         },
         ExpressionAttributeValues: {
           ':zero': 0,
-          ':one': 1,
+          ':amount': amount,
+          ':headroom': headroom,
           ':limit': dailyLimit,
           ':resource': resource,
           ':day': day,
@@ -356,6 +379,34 @@ export async function checkAndIncrementQuota(
     }
     throw err;
   }
+}
+
+/**
+ * Hands back units reserved by checkAndIncrementQuota when the work they paid for
+ * never happened (an upstream failure, not a refusal).
+ *
+ * Only used by the seconds-metered transcription allowance, where a failed call
+ * would otherwise silently eat minutes of a user's day. Best-effort by design:
+ * the caller has already failed the request, and a failed refund must not turn a
+ * 502 into a 500. The condition keeps `used` from going negative if the day
+ * rolled over between the charge and the refund.
+ */
+export async function releaseQuota(
+  userId: string,
+  resource: string,
+  amount: number,
+): Promise<void> {
+  const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  await dynamoDb.send(
+    new UpdateCommand({
+      TableName: MAIN_TABLE,
+      Key: keys.quota(userId, resource, day),
+      UpdateExpression: 'SET #used = #used - :amount',
+      ConditionExpression: 'attribute_exists(#used) AND #used >= :amount',
+      ExpressionAttributeNames: { '#used': 'used' },
+      ExpressionAttributeValues: { ':amount': amount },
+    }),
+  );
 }
 
 // ──────────────────────────── AI Pending ────────────────────────────

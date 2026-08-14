@@ -7,6 +7,12 @@
  *   F4 plant_profile           → POST /v2/ai/plant-profile  (full care for one plant)
  *   F5 interpret_location      → POST /v2/ai/interpret-location (free text → conditions)
  *   F3 generate_care_plan      → POST /v2/ai/care-plan      (reminder schedule)
+ *   F6 transcribe_audio        → POST /v2/ai/transcribe     (voice note → text)
+ *
+ * F6 is the only two-stage function: no chat model takes audio input, so it runs
+ * a dedicated speech-to-text model first and then a text-only rewrite pass that
+ * repairs mis-heard plant names. Stage 2 is an enhancement — if it fails the
+ * verbatim transcript is still returned.
  *
  * Providers (config/ai `provider`):
  *   - 'openai' : real calls. Vision inputs are sent as data-URL image parts
@@ -19,7 +25,7 @@
  * repair, hard-constraint filtering, near-duplicate collapsing and outcome
  * derivation. This file is provider plumbing only.
  */
-import OpenAI from 'openai';
+import OpenAI, { toFile } from 'openai';
 import { loadAiConfig, PlantsAiConfig } from '../config/ai';
 import { logger } from '../config/logger';
 import {
@@ -28,6 +34,7 @@ import {
   INTERPRET_LOCATION_SCHEMA,
   PLANT_PROFILE_SCHEMA,
   SUGGEST_SCHEMA,
+  TRANSCRIBE_NORMALIZE_SCHEMA,
 } from '../llm/schemas';
 import {
   buildCarePlanUserMessage,
@@ -35,11 +42,14 @@ import {
   buildInterpretLocationUserMessage,
   buildPlantProfileUserMessage,
   buildSuggestUserMessage,
+  buildTranscribeUserMessage,
   CARE_PLAN_SYSTEM_PROMPT,
   IDENTIFY_SYSTEM_PROMPT,
   INTERPRET_LOCATION_SYSTEM_PROMPT,
   PLANT_PROFILE_SYSTEM_PROMPT,
+  STT_VOCABULARY_PROMPT,
   SUGGEST_SYSTEM_PROMPT,
+  TRANSCRIBE_SYSTEM_PROMPT,
 } from '../llm/prompts';
 import {
   CarePlanInput,
@@ -53,12 +63,17 @@ import {
   PlantProfileResponse,
   SuggestPlantsInput,
   SuggestResponse,
+  TranscribeAudioInput,
+  TranscribeConfidence,
+  TranscribeNormalizeResult,
+  TranscribeResponse,
 } from '../llm/types';
 import {
   normalizeIdentifyResponse,
   normalizeInterpretResponse,
   normalizePlantProfile,
   normalizeSuggestResponse,
+  normalizeTranscription,
   NormalizeStats,
 } from './aiNormalize';
 import {
@@ -171,15 +186,17 @@ async function structuredCallOpenAI<T>(
   schemaName: string,
   schema: Record<string, unknown>,
   content: UserContent,
+  modelOverride?: string,
 ): Promise<T> {
   const cfg = loadAiConfig();
+  const model = modelOverride || cfg.model;
   const client = await getOpenAI(cfg);
   const start = Date.now();
 
   let completion: OpenAI.Chat.Completions.ChatCompletion;
   try {
     completion = await client.chat.completions.create({
-      model: cfg.model,
+      model,
       max_completion_tokens: cfg.maxOutputTokens,
       reasoning_effort: cfg.reasoningEffort as 'low' | 'medium' | 'high',
       response_format: {
@@ -195,7 +212,7 @@ async function structuredCallOpenAI<T>(
     const status = (err as { status?: number }).status;
     logger.warn('Plants AI provider request failed', {
       fn,
-      model: cfg.model,
+      model,
       status,
       error: (err as Error).message,
     });
@@ -208,7 +225,7 @@ async function structuredCallOpenAI<T>(
 
   // Check for a refusal BEFORE reading content.
   if (message?.refusal) {
-    logger.warn('Plants AI model refused the request', { fn, model: cfg.model });
+    logger.warn('Plants AI model refused the request', { fn, model });
     throw new AiRefusalError();
   }
 
@@ -218,7 +235,7 @@ async function structuredCallOpenAI<T>(
   if (choice?.finish_reason === 'length') {
     logger.error('Plants AI response hit the output-token ceiling', {
       fn,
-      model: cfg.model,
+      model,
       maxOutputTokens: cfg.maxOutputTokens,
     });
     throw new AiUpstreamError('AI response was truncated');
@@ -227,7 +244,7 @@ async function structuredCallOpenAI<T>(
   const usage = completion.usage;
   logger.info('Plants AI call completed', {
     fn,
-    model: cfg.model,
+    model,
     promptTokens: usage?.prompt_tokens ?? null,
     completionTokens: usage?.completion_tokens ?? null,
     latencyMs,
@@ -243,6 +260,104 @@ async function structuredCallOpenAI<T>(
     // With strict structured outputs this should never happen; treat it as an
     // upstream fault rather than surfacing garbage to the client.
     throw new AiUpstreamError('AI response was not valid JSON');
+  }
+}
+
+// ─────────────────────── Speech-to-text (F6, stage 1) ────────────────────────
+
+/** Verbatim engine output plus whatever confidence the engine reported. */
+export interface RawTranscription {
+  text: string;
+  confidence: TranscribeConfidence | null;
+}
+
+/**
+ * BCP-47 → the ISO-639-1 hint the STT engine takes ("pl-PL" → "pl").
+ *
+ * Returning undefined is a real answer, not a failure: it leaves the engine on
+ * auto-detect, which is better than forcing a wrong language. Polish plant names
+ * put through an English model are unusable, and so is the reverse.
+ */
+export function sttLanguageOf(locale: string): string | undefined {
+  const primary = locale.split('-')[0]?.toLowerCase();
+  return primary && primary.length === 2 ? primary : undefined;
+}
+
+/** Only the gpt-4o transcribe family returns per-token logprobs. */
+function sttSupportsLogprobs(model: string): boolean {
+  return /^gpt-4o(-mini)?-transcribe/.test(model);
+}
+
+/**
+ * Mean token logprob → a 0-100 score.
+ *
+ * exp(mean logprob) is the geometric mean of the per-token probabilities, i.e.
+ * "how sure was the recogniser, per word on average" — the closest thing to the
+ * confidence score a dedicated STT service reports. Bands are deliberately
+ * cautious: this drives a "check this transcript" warning, and a false reassurance
+ * costs more than a needless nudge.
+ */
+export function confidenceFromLogprobs(
+  logprobs: Array<{ logprob?: number }> | undefined,
+): TranscribeConfidence | null {
+  const values = (logprobs ?? [])
+    .map((l) => l.logprob)
+    .filter((l): l is number => typeof l === 'number' && Number.isFinite(l));
+  if (values.length === 0) return null;
+
+  const mean = values.reduce((sum, l) => sum + l, 0) / values.length;
+  const score = Math.round(Math.min(100, Math.max(0, Math.exp(mean) * 100)));
+  return { score, band: score >= 80 ? 'high' : score >= 55 ? 'medium' : 'low' };
+}
+
+async function speechToTextOpenAI(input: TranscribeAudioInput): Promise<RawTranscription> {
+  const cfg = loadAiConfig();
+  const client = await getOpenAI(cfg);
+  const start = Date.now();
+
+  const filename = input.mediaType === 'audio/webm' ? 'note.webm' : 'note.mp4';
+  const file = await toFile(input.audio, filename, { type: input.mediaType });
+  const language = sttLanguageOf(input.locale);
+
+  try {
+    const result = await client.audio.transcriptions.create({
+      file,
+      model: cfg.sttModel,
+      // The vocabulary hint is where mis-heard botanical names get fixed most
+      // cheaply — before the text exists, rather than by guessing afterwards.
+      prompt: STT_VOCABULARY_PROMPT,
+      response_format: 'json',
+      temperature: 0,
+      ...(language ? { language } : {}),
+      ...(sttSupportsLogprobs(cfg.sttModel) ? { include: ['logprobs' as const] } : {}),
+    });
+
+    const text = result.text ?? '';
+    logger.info('Plants STT call completed', {
+      fn: 'transcribe_audio',
+      model: cfg.sttModel,
+      language: language ?? 'auto',
+      durationSeconds: Number(input.durationSeconds.toFixed(1)),
+      audioBytes: input.audio.length,
+      characters: text.length, // never the transcript itself: that is user speech
+      latencyMs: Date.now() - start,
+    });
+
+    return { text, confidence: confidenceFromLogprobs(result.logprobs) };
+  } catch (err) {
+    const status = (err as { status?: number }).status;
+    logger.warn('Plants STT request failed', {
+      fn: 'transcribe_audio',
+      model: cfg.sttModel,
+      status,
+      error: (err as Error).message,
+    });
+    // A 4xx means the engine rejected this audio — the client's problem to fix by
+    // re-recording (422), not something a retry will cure (502).
+    if (status && status >= 400 && status < 500 && status !== 429) {
+      throw new AiRefusalError();
+    }
+    throw new AiUpstreamError('Speech-to-text service unavailable');
   }
 }
 
@@ -656,6 +771,34 @@ function mockCarePlan(): CarePlanResponse {
   };
 }
 
+/** Stage 1 default: the brief's worked example, so the two stages line up. */
+function mockSpeechToText(): RawTranscription {
+  return {
+    text: 'tall evergreen hedge for privacy north facing',
+    confidence: { score: 88, band: 'high' },
+  };
+}
+
+/**
+ * Stage 2 default: echo the input back unchanged.
+ *
+ * That is the correct no-op for a repair stage — a mock that "improves" the text
+ * would make the invention guards in normalizeTranscription untestable, since
+ * every test would exercise the corrected path.
+ */
+function mockTranscribeNormalize(rawTranscript: string): TranscribeNormalizeResult {
+  const text = rawTranscript.trim();
+  if (!text) {
+    return {
+      transcript: null,
+      usable: false,
+      guidance: "I couldn't hear anything — try again closer to the microphone.",
+      corrections: [],
+    };
+  }
+  return { transcript: text, usable: true, guidance: null, corrections: [] };
+}
+
 function runMock<T>(defaultValue: T): T {
   const scripted = mockQueue.shift();
   if (!scripted) return defaultValue;
@@ -809,6 +952,77 @@ export async function generateCarePlan(input: CarePlanInput): Promise<CarePlanRe
           buildUserContent(buildCarePlanUserMessage(input, isoDate)),
         );
   return normalizeCarePlan(raw);
+}
+
+/**
+ * F6 — a recorded voice note becomes text the user can edit.
+ *
+ * Two stages, because no chat model accepts audio:
+ *   1. speech-to-text, biased with the app's plant vocabulary;
+ *   2. a text-only rewrite that repairs mis-heard botanical names.
+ *
+ * Stage 2 is deliberately non-fatal. If the rewrite fails we already hold the
+ * user's actual words, and returning them beats failing the request — the client
+ * puts the result in an editable field, so a slightly rough transcript is a minor
+ * inconvenience where a 502 loses the recording entirely.
+ *
+ * The audio itself is never persisted: it lives in the request buffer and is
+ * dropped when this returns.
+ */
+export async function transcribeAudio(input: TranscribeAudioInput): Promise<TranscribeResponse> {
+  const cfg = loadAiConfig();
+
+  const raw =
+    cfg.provider === 'mock'
+      ? runMock<RawTranscription>(mockSpeechToText())
+      : await speechToTextOpenAI(input);
+  const rawText = (raw.text || '').trim();
+
+  let draft: TranscribeNormalizeResult | null = null;
+  try {
+    draft =
+      cfg.provider === 'mock'
+        ? runMock<TranscribeNormalizeResult>(mockTranscribeNormalize(rawText))
+        : await structuredCallOpenAI<TranscribeNormalizeResult>(
+            'transcribe_normalize',
+            TRANSCRIBE_SYSTEM_PROMPT,
+            'transcribe_normalize_v4',
+            TRANSCRIBE_NORMALIZE_SCHEMA,
+            buildUserContent(
+              buildTranscribeUserMessage({
+                rawTranscript: rawText,
+                locale: input.locale,
+                purpose: input.purpose,
+                durationSeconds: input.durationSeconds,
+              }),
+            ),
+            cfg.transcribeNormalizeModel,
+          );
+  } catch (err) {
+    logger.warn('Transcript normalisation failed, returning the verbatim transcript', {
+      fn: 'transcribe_normalize',
+      error: (err as Error).message,
+    });
+  }
+
+  const { response, repairs, rejected } = normalizeTranscription(
+    rawText,
+    raw.confidence,
+    draft,
+    input.durationSeconds,
+  );
+
+  // Corrections are logged rather than returned: they are how prompt drift shows
+  // up (a stage that starts rewriting whole sentences is visible here first).
+  if (repairs.length || rejected) {
+    logger.info('Transcript repaired', {
+      fn: 'transcribe_audio',
+      outcome: response.outcome,
+      corrections: repairs,
+      rewriteRejected: rejected,
+    });
+  }
+  return response;
 }
 
 /** Test helper — clears the memoized client and scripted outputs. */

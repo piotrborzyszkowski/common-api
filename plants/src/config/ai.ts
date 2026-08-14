@@ -41,6 +41,30 @@ export interface PlantsAiConfig {
   imageQuality: number;
   /** Shared per-user daily quota across all /v2/ai endpoints. */
   dailyLimit: number;
+
+  // ── /v2/ai/transcribe ──
+  /**
+   * Speech-to-text model (stage 1). Claude and the GPT chat models take no audio
+   * input, so transcription is a separate, dedicated model call — see
+   * docs/AI_V4_DESIGN.md.
+   */
+  sttModel: string;
+  /**
+   * Model for the stage-2 rewrite that repairs mis-heard plant names. Cheap by
+   * design: it edits one sentence. Defaults to the main model.
+   */
+  transcribeNormalizeModel: string;
+  /** Max accepted audioBase64 length in bytes (reject 400 above this). */
+  maxAudioBase64Bytes: number;
+  /** Longest accepted clip. The field is one sentence; a cap bounds cost. */
+  maxAudioSeconds: number;
+  /**
+   * Per-user daily transcription allowance, in SECONDS of audio — separate from
+   * `dailyLimit`, which counts calls. Transcription precedes an identify or
+   * suggest call that already costs a unit, so charging it against the same pool
+   * would price dictation at two units for one user action.
+   */
+  transcribeDailySeconds: number;
 }
 
 function int(name: string, fallback: number): number {
@@ -77,6 +101,18 @@ export function loadAiConfig(): PlantsAiConfig {
     maxImageEdge: Math.min(4096, Math.max(256, int('PLANTS_AI_MAX_IMAGE_EDGE', 2048))),
     imageQuality: Math.min(100, Math.max(40, int('PLANTS_AI_IMAGE_QUALITY', 80))),
     dailyLimit: int('PLANTS_AI_DAILY_LIMIT', 20),
+
+    sttModel: process.env.PLANTS_AI_STT_MODEL || 'gpt-4o-mini-transcribe',
+    transcribeNormalizeModel:
+      process.env.PLANTS_AI_TRANSCRIBE_NORMALIZE_MODEL ||
+      process.env.PLANTS_AI_MODEL ||
+      'gpt-5.4-mini',
+    // ~4 MB of base64 is ~3 MB of audio: over three minutes even at the 128 kbps
+    // the mobile recorder uses, so it bounds the worst case without ever getting
+    // near a legitimate 60 s clip (~1.3 MB base64).
+    maxAudioBase64Bytes: int('PLANTS_AI_MAX_AUDIO_B64_BYTES', 4 * 1024 * 1024),
+    maxAudioSeconds: int('PLANTS_AI_MAX_AUDIO_SECONDS', 60),
+    transcribeDailySeconds: int('PLANTS_AI_TRANSCRIBE_DAILY_SECONDS', 15 * 60),
   };
 
   return cached;

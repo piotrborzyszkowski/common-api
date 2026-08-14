@@ -7,7 +7,12 @@
  * occurrences by advancing a date cursor by the interval, so a zero-length step
  * is an infinite loop that freezes the app.
  */
-import { clampCarePlanReminder, normalizeCarePlan } from '../src/services/aiService';
+import {
+  clampCarePlanReminder,
+  confidenceFromLogprobs,
+  normalizeCarePlan,
+  sttLanguageOf,
+} from '../src/services/aiService';
 import { CarePlanReminder } from '../src/llm/types';
 
 function reminder(overrides: Partial<CarePlanReminder>): CarePlanReminder {
@@ -87,5 +92,40 @@ describe('normalizeCarePlan', () => {
   it('tolerates a missing reminders array', () => {
     const out = normalizeCarePlan({ plan_summary: 'x', reminders: undefined as never });
     expect(out.reminders).toEqual([]);
+  });
+});
+
+// ──────────────────────── F6 — speech-to-text helpers ────────────────────────
+
+describe('sttLanguageOf', () => {
+  it('reduces a BCP-47 tag to the ISO-639-1 code the engine takes', () => {
+    expect(sttLanguageOf('pl')).toBe('pl');
+    expect(sttLanguageOf('pl-PL')).toBe('pl');
+    expect(sttLanguageOf('pt-BR')).toBe('pt');
+    expect(sttLanguageOf('EN-gb')).toBe('en');
+  });
+
+  it('returns undefined for tags with no 2-letter code, leaving auto-detect on', () => {
+    // Forcing a wrong language is worse than detecting it: Polish plant names
+    // through an English model come back unusable.
+    expect(sttLanguageOf('haw')).toBeUndefined();
+    expect(sttLanguageOf('')).toBeUndefined();
+  });
+});
+
+describe('confidenceFromLogprobs', () => {
+  it('turns mean token logprob into a 0-100 score with a band', () => {
+    // exp(-0.02) ≈ 0.98 per token.
+    expect(confidenceFromLogprobs([{ logprob: -0.02 }, { logprob: -0.02 }])).toEqual({
+      score: 98,
+      band: 'high',
+    });
+    expect(confidenceFromLogprobs([{ logprob: -1.5 }])).toEqual({ score: 22, band: 'low' });
+  });
+
+  it('is null when the engine reported nothing usable', () => {
+    expect(confidenceFromLogprobs(undefined)).toBeNull();
+    expect(confidenceFromLogprobs([])).toBeNull();
+    expect(confidenceFromLogprobs([{}, { logprob: NaN }])).toBeNull();
   });
 });

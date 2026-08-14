@@ -709,3 +709,66 @@ export interface CarePlanInput {
   conditions?: LocalConditions;
   locale: string;
 }
+
+// ═══════════════════════ F6 — transcribe a voice note ════════════════════════
+
+/** Whitelisted containers, after `audio/m4a` has been folded into `audio/mp4`. */
+export type AudioMediaType = 'audio/mp4' | 'audio/webm';
+
+/**
+ * What the user is doing with the description they are dictating. A hint for the
+ * stage-2 rewrite only — 'have' means a plant they own (expect a name), 'want'
+ * means a spot and a wish (expect requirements). Never required.
+ */
+export type TranscribePurpose = 'have' | 'want';
+
+export interface TranscribeAudioInput {
+  audio: Buffer;
+  mediaType: AudioMediaType;
+  /** Server-measured length, in seconds. Not the client's claim. */
+  durationSeconds: number;
+  purpose?: TranscribePurpose;
+  locale: string;
+}
+
+/**
+ * `transcribed` — speech recognised, `transcript` populated.
+ * `no_speech_detected` — silence, or the mic caught nothing.
+ * `unintelligible` — there was speech but nothing usable came out of it.
+ *
+ * The last two are 200s with `guidance`, not errors: the house pattern from
+ * /v2/ai/identify, which the client already renders everywhere.
+ */
+export type TranscribeOutcome = 'transcribed' | 'no_speech_detected' | 'unintelligible';
+
+/** Mirrors the `certainty` shape so the client can reuse its warning UI. */
+export interface TranscribeConfidence {
+  score: number; // 0-100
+  band: 'low' | 'medium' | 'high';
+}
+
+export interface TranscribeResponse {
+  schemaVersion: 4;
+  outcome: TranscribeOutcome;
+  /** Cleaned text for the editable field. Null unless outcome is 'transcribed'. */
+  transcript: string | null;
+  /**
+   * Verbatim speech-to-text output, before the rewrite. Returned so a
+   * disagreement between the two stages is debuggable rather than invisible.
+   */
+  rawTranscript: string | null;
+  /** Null when the engine reported no usable score. */
+  confidence: TranscribeConfidence | null;
+  /** Localized and user-facing whenever outcome is not 'transcribed'. */
+  guidance: string | null;
+  /** The measured length of the clip — what was charged against the allowance. */
+  durationSeconds: number;
+}
+
+/** Stage-2 model output. `corrections` is logged, never returned. */
+export interface TranscribeNormalizeResult {
+  transcript: string | null;
+  usable: boolean;
+  guidance: string | null;
+  corrections: Array<{ from: string; to: string }>;
+}

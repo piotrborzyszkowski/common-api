@@ -15,6 +15,7 @@ This document is self-contained. Rationale and rejected alternatives live in
 | F4 | `plant_profile` | `POST /v2/ai/plant-profile` | **full** care profile for one plant |
 | F5 | `interpret_location` | `POST /v2/ai/interpret-location` | free text → structured `conditions` / `placement` |
 | F3 | `generate_care_plan` | `POST /v2/ai/care-plan` | reminder schedule for one plant |
+| F6 | `transcribe_audio` | `POST /v2/ai/transcribe` | a recorded voice note → editable text |
 
 ---
 
@@ -54,6 +55,7 @@ https://<api-host>/plants/v2/ai/suggest
 https://<api-host>/plants/v2/ai/plant-profile
 https://<api-host>/plants/v2/ai/interpret-location
 https://<api-host>/plants/v2/ai/care-plan
+https://<api-host>/plants/v2/ai/transcribe
 ```
 
 Talking to the service directly (local dev), drop the prefix:
@@ -98,9 +100,17 @@ Missing/invalid → `401 { "error": "..." }`. See `MOBILE_HANDOFF.md` §2.
     orientation applied, re-encoded to JPEG). You should still downsize on device
     — a 4032×3024 photo is ~10 MB against ~1.2 MB at 2048, and that difference is
     the user's upload time and mobile data.
-- **Voice:** transcripts only (`voiceTranscript`). Transcribe on device.
-- **Quota:** all five endpoints share one per-user **daily quota** (default 20).
-  `429` carries `used` and `limit`. Validation failures never consume quota.
+- **Voice:** `identify` and `suggest` take a transcript, not audio
+  (`voiceTranscript`). To turn a recording into that transcript, call
+  **`POST /v2/ai/transcribe`** (§12) and let the user correct the result first.
+- **Quota:** the five *reasoning* endpoints share one per-user **daily quota**
+  counted in calls (default 20). `429` carries `used` and `limit`. Validation
+  failures never consume quota.
+  - **`/v2/ai/transcribe` is metered separately**, in **seconds of audio per day**
+    (default 900 = 15 min). It does **not** consume the shared call quota, so
+    dictating a description still costs the user exactly one AI check overall —
+    the identify or suggest call it feeds. Keep the "Uses 1 AI check" copy as it
+    is. Its `429` carries `used`/`limit` in seconds plus `"unit": "seconds"`.
 - **Timeouts:** set the client HTTP timeout to **≥ 60 s** and show progress.
 
 ### Error envelope
@@ -109,11 +119,12 @@ Always `{ "error": "<message>" }` (429 adds `used`/`limit`):
 
 | HTTP | Condition |
 |---|---|
-| 400 | Validation failure, or an undecodable photo. Message names the field: `constraints.effort must be one of: ...` |
+| 400 | Validation failure, or undecodable photo/audio. Message names the field: `constraints.effort must be one of: ...` |
 | 401 | Missing/invalid JWT |
+| 403 | Not entitled to the product (`requireEntitlement`) |
 | 413 | Body over 15 MB |
-| 422 | Model refused the request |
-| 429 | Daily quota exceeded |
+| 422 | Model refused the request; on `/transcribe`, the engine rejected the audio |
+| 429 | Daily quota exceeded (calls — or seconds, on `/transcribe`) |
 | 502 | Upstream AI failure, including `"AI response was truncated"` |
 | 500 | Unexpected server error |
 
@@ -1107,13 +1118,153 @@ unchanged in v4.
 
 ---
 
-## 12. Recommended client flows
+## 12. F6 — Transcribe a voice note · `POST /v2/ai/transcribe`
+
+Audio in, the user's words out. The transcript goes into the description field
+the user is already editing — they see it and can fix it **before** it is spent
+on an identify or suggest call.
+
+**Two stages, and only the second is a language model.** No chat model accepts
+audio, so this is a dedicated speech-to-text pass followed by a text-only rewrite
+that repairs mis-heard botanical names ("monster a delicious" → "Monstera
+deliciosa"). The rewrite may only *edit* — it is constrained, prompted and
+post-checked so it cannot introduce words the user did not say, and an output
+that grew beyond a plausible repair is discarded in favour of the verbatim text.
+That is why you get both strings back.
+
+### Request
+
+```jsonc
+{
+  "audioBase64": "<raw base64, no data: prefix>",  // REQUIRED
+  "mediaType": "audio/mp4",                        // REQUIRED, whitelist below
+  "durationSeconds": 12.4,                         // optional hint; verified server-side
+  "locale": "pl",                                  // optional, default "en"
+  "purpose": "want"                                // optional: "have" | "want"
+}
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `audioBase64` | yes | Raw base64, no `data:` prefix — same convention as `photoBase64`. Max **4 MB** of base64 (`400` above); a 60 s clip at 128 kbps is ~1.3 MB. |
+| `mediaType` | yes | Whitelist below. Anything else is a `400`; the bytes are never sniffed to guess. |
+| `durationSeconds` | no | A hint only. The real length is read out of the container (MP4 `mvhd`, WebM `Segment.Info.Duration`) because it is what gets billed. Sending a smaller number does not buy cheaper transcription; sending a larger one does not cost more. |
+| `locale` | no | Default `"en"`. Mapped to the recogniser's language (`"pl-PL"` → `pl`); a tag with no 2-letter language falls back to **auto-detect** rather than to English. Governs `guidance` — never the transcript, which comes back in the language it was spoken in. |
+| `purpose` | no | `"have"` = describing a plant they own (expect a name); `"want"` = describing a spot and a wish (expect requirements). A hint for stage 2 only. |
+
+#### Accepted media types
+
+| Platform | Container / codec | `mediaType` |
+|---|---|---|
+| iOS, Android | MPEG-4 / AAC-LC | `audio/mp4` (aliases: `audio/m4a`, `audio/x-m4a`) |
+| Web | WebM / Opus | `audio/webm` |
+
+#### Duration cap
+
+**60 s**, rejected with `400` above that, measured from the file rather than from
+`durationSeconds`. The field is one sentence about a plant or a spot; the cap
+keeps cost and latency bounded and is well inside the 15 MB body limit.
+
+### Response `200`
+
+```typescript
+{
+  schemaVersion: 4;
+  outcome: "transcribed" | "no_speech_detected" | "unintelligible";
+  transcript: string | null;      // cleaned; put this in the editable field
+  rawTranscript: string | null;   // verbatim recogniser output, before the rewrite
+  confidence: { score: number; band: "low" | "medium" | "high" } | null;
+  guidance: string | null;        // localized; non-null unless "transcribed"
+  durationSeconds: number;        // measured length — what was charged
+}
+```
+
+| `outcome` | Meaning | `transcript` | `guidance` |
+|---|---|---|---|
+| `transcribed` | Speech recognised. | populated | `null` |
+| `no_speech_detected` | Silence, or the mic caught nothing. | `null` | populated |
+| `unintelligible` | There was audio but nothing usable came out of it. | `null` | populated |
+
+**An empty result is a `200`, not an error** — the same pattern as `/v2/ai/identify`.
+Render `guidance` inline and **leave the field untouched**, so nothing the user
+already typed is lost.
+
+- **Show `transcript`, keep `rawTranscript`.** The verbatim text is there so a
+  disagreement between the two stages is debuggable instead of invisible. If they
+  differ wildly, that is worth reporting.
+- **`confidence` mirrors the `certainty` shape** (§6.2) so a shaky transcript can
+  reuse the warning UI you already have. It is `null` when the engine reported no
+  usable score — treat that as "no opinion", not as low confidence.
+- **`durationSeconds` is the measured length**, which may differ from what you
+  sent. It is the number charged against the daily allowance.
+
+### Quota — separate, and counted in seconds
+
+Transcription does **not** consume the shared 20-calls-a-day AI quota. It has its
+own allowance of **900 seconds (15 minutes) of audio per user per day**.
+
+The reasoning: transcription is a *precursor* to an identify or suggest call that
+already costs one unit. If dictating also cost a unit, one user action would cost
+two, and "Uses 1 AI check" in the capture UI would have to become "Uses 2" —
+which prices voice input as a luxury and pushes people back to the keyboard.
+**Leave the copy as it is.**
+
+```jsonc
+// 429
+{ "error": "Daily voice transcription limit exceeded", "used": 900, "limit": 900, "unit": "seconds" }
+```
+
+At 15 minutes that is roughly 45 dictated descriptions a day — far beyond normal
+use, while still bounding a runaway client. Nothing that fails validation is
+charged, and seconds are refunded if the recogniser itself fails (`502`).
+
+### Errors
+
+| Status | When |
+|---|---|
+| 400 | Missing/undecodable `audioBase64`, unsupported `mediaType`, oversized payload, or a clip over the 60 s cap |
+| 401 | Missing/invalid token |
+| 403 | Not entitled |
+| 413 | Body over 15 MB |
+| 422 | The recogniser rejected the audio |
+| 429 | Daily transcription allowance spent (`used`/`limit` in seconds) |
+| 502 | Upstream failure — retryable; the seconds are given back |
+
+A failure of the *rewrite* stage is not an error: the verbatim transcript is
+returned with `outcome: "transcribed"`, because the user's own words are always a
+better answer than a failed request.
+
+### Where the transcript goes
+
+**Do not add a field for it.** `voiceTranscript` already exists on
+`/v2/ai/identify` (§7) and `/v2/ai/suggest` (§8). Send the corrected text there
+instead of splicing it into `textNote` — nothing downstream needs to change.
+
+### The audio is not kept
+
+The recording exists in memory for the length of the request and is dropped when
+the response is written. It is never stored, logged or used for training —
+consistent with `voiceNoteUris` staying on-device (`docs/SYNC_PLAN.md`). Logs
+carry the character count of the transcript, never the transcript itself.
+
+---
+
+## 13. Recommended client flows
 
 **Onboarding (do this first)**
 
 1. One text field → `POST /v2/ai/interpret-location`, `scope: "general"`.
 2. Answer any `questions`, confirm the `interpretation`, persist `conditions`.
 3. Attach that `conditions` to every AI call from then on.
+
+**Dictating a description**
+
+1. User taps the mic; on stop, `POST /v2/ai/transcribe` with the recording.
+2. `outcome !== "transcribed"` → show `guidance`, leave the field alone. Stop.
+3. Otherwise put `transcript` in the editable description field. The user corrects
+   it — a wrong plant name caught here never reaches an identify call.
+4. Send the final text as `voiceTranscript` on identify/suggest. It costs one AI
+   check in total: the transcription was free of the shared quota.
 
 **Identify → save**
 
@@ -1152,7 +1303,7 @@ the model's species may not be in your catalog at all.
 
 ---
 
-## 13. Migrating from v3
+## 14. Migrating from v3
 
 Breaking, and deliberately so — these are semantic renames that cannot be done
 additively:

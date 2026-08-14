@@ -56,6 +56,9 @@ import {
   SuggestResponse,
   SunSpec,
   TemperatureSpec,
+  TranscribeConfidence,
+  TranscribeNormalizeResult,
+  TranscribeResponse,
   WateringNeed,
   WateringSpec,
   WildlifeValue,
@@ -1083,3 +1086,115 @@ export function normalizeInterpretResponse(
 
 /** Exported for tests that need the derived-band rule directly. */
 export { certaintyBand, matchBand, hardinessApplies, MAX_QUESTIONS };
+
+// ═════════════════════════ F6 — transcription ════════════════════════════════
+
+/** Fallback guidance. English by design: it ships when the model call failed. */
+const NO_SPEECH_GUIDANCE = "I couldn't hear anything — try again closer to the microphone.";
+const UNINTELLIGIBLE_GUIDANCE = "I couldn't make that out — try again somewhere quieter.";
+
+/** Words, for the length comparison that catches a rewrite turning into an essay. */
+function wordCount(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+/**
+ * A rewrite is only allowed to be a rewrite.
+ *
+ * The stage-2 prompt forbids adding content, but a prompt is not an enforcement
+ * mechanism, and this is the one place in the product where a model could put
+ * words into a quote attributed to the user. So the output is measured against
+ * the input and discarded when it has clearly grown: the verbatim transcript is
+ * always a safe answer, an invented one never is.
+ *
+ * The allowance is generous (half as many words again, plus three) because
+ * legitimate repairs do lengthen text — "monster a delicious" → "Monstera
+ * deliciosa" splits and rejoins words, and punctuation may separate clauses.
+ */
+function isPlausibleRewrite(rewritten: string, raw: string): boolean {
+  const rawWords = wordCount(raw);
+  const newWords = wordCount(rewritten);
+  return newWords <= Math.ceil(rawWords * 1.5) + 3;
+}
+
+export interface TranscriptionNormalizeResult {
+  response: TranscribeResponse;
+  /** Word-level corrections the model reported, for logging only. */
+  repairs: Array<{ from: string; to: string }>;
+  /** True when the rewrite was discarded and the verbatim text returned. */
+  rejected: boolean;
+}
+
+/**
+ * Derives the response from the two stages.
+ *
+ * Outcome is decided here, not by the model: emptiness is a fact about the STT
+ * output, and `usable` is the only judgement stage 2 gets to make. `draft` is
+ * null when the rewrite failed — then the verbatim transcript is the answer.
+ */
+export function normalizeTranscription(
+  rawText: string,
+  confidence: TranscribeConfidence | null,
+  draft: TranscribeNormalizeResult | null,
+  durationSeconds: number,
+): TranscriptionNormalizeResult {
+  const raw = (rawText || '').trim();
+  const seconds = Number(Math.max(0, durationSeconds).toFixed(1));
+  const repairs = Array.isArray(draft?.corrections)
+    ? draft!.corrections
+        .filter((c) => isObj(c) && typeof c.from === 'string' && typeof c.to === 'string')
+        .slice(0, 5)
+    : [];
+
+  const base = { schemaVersion: 4 as const, durationSeconds: seconds };
+
+  // Nothing came back from the recogniser: silence, or a mic that caught nothing.
+  if (!raw) {
+    return {
+      response: {
+        ...base,
+        outcome: 'no_speech_detected',
+        transcript: null,
+        rawTranscript: null,
+        confidence: null,
+        guidance: toStrOrNull(draft?.guidance) ?? NO_SPEECH_GUIDANCE,
+      },
+      repairs,
+      rejected: false,
+    };
+  }
+
+  // There was speech, but stage 2 judged it unusable — noise, or a stock artefact
+  // recognisers emit over silence. rawTranscript is still returned: it is the
+  // evidence for why the user is being asked to record again.
+  if (draft && draft.usable === false) {
+    return {
+      response: {
+        ...base,
+        outcome: 'unintelligible',
+        transcript: null,
+        rawTranscript: raw,
+        confidence,
+        guidance: toStrOrNull(draft.guidance) ?? UNINTELLIGIBLE_GUIDANCE,
+      },
+      repairs,
+      rejected: false,
+    };
+  }
+
+  const rewritten = toStr(draft?.transcript).trim();
+  const usable = rewritten && isPlausibleRewrite(rewritten, raw);
+
+  return {
+    response: {
+      ...base,
+      outcome: 'transcribed',
+      transcript: usable ? rewritten : raw,
+      rawTranscript: raw,
+      confidence,
+      guidance: null,
+    },
+    repairs,
+    rejected: Boolean(rewritten) && !usable,
+  };
+}

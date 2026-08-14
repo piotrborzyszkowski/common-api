@@ -366,6 +366,12 @@ Full contract in [`AI_API.md`](./AI_API.md) — read it before implementing. Sum
 | `POST /v2/ai/plant-profile` | **Full** care data for one chosen plant |
 | `POST /v2/ai/interpret-location` | Free-text description → structured `conditions` / `placement` |
 | `POST /v2/ai/care-plan` | Turn one plant into a ready-to-insert reminder schedule |
+| `POST /v2/ai/transcribe` | A recorded voice note → editable text (feeds `voiceTranscript` above) |
+
+The first five share one daily quota, counted in calls. `/v2/ai/transcribe` has
+its own, counted in **seconds of audio** (15 min/user/day) — so dictating a
+description does not cost the user an AI check on top of the identify or suggest
+call it feeds.
 
 ### The two-phase shape — plan your screens around this
 

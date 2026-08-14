@@ -52,6 +52,13 @@ them): `PLANTS_AI_REASONING_EFFORT` (default `low`),
 `PLANTS_AI_MAX_OUTPUT_TOKENS` (default 8000), `PLANTS_AI_DAILY_LIMIT`
 (default 20 calls/user/day), `PLANTS_AI_TIMEOUT_MS` (default 90000).
 
+Voice transcription (`POST /v2/ai/transcribe`) uses the same OpenAI key and
+needs no extra vendor, secret or IAM: `PLANTS_AI_STT_MODEL` (default
+`gpt-4o-mini-transcribe`), `PLANTS_AI_TRANSCRIBE_NORMALIZE_MODEL` (defaults to
+`PLANTS_AI_MODEL`), `PLANTS_AI_TRANSCRIBE_DAILY_SECONDS` (default 900 — the
+allowance is counted in **seconds of audio**, not calls) and
+`PLANTS_AI_MAX_AUDIO_SECONDS` (default 60).
+
 ## Step 3 — apply Terraform
 
 Creates the secret container, IAM policy, container env, and the CloudFront
@@ -122,6 +129,8 @@ failure modes:
 | `502` + provider 401 in logs | wrong/revoked OpenAI key | rotate via Step 4 |
 | `502` + provider 404 in logs | model id not available to your key | change `plants_ai_model`, `terraform apply` |
 | `429` immediately | daily quota consumed during testing | raise `PLANTS_AI_DAILY_LIMIT` for the env, or wait until UTC midnight |
+| `429 {"unit":"seconds"}` on `/v2/ai/transcribe` | the separate 15 min/day audio allowance is spent | raise `PLANTS_AI_TRANSCRIBE_DAILY_SECONDS`, or wait until UTC midnight |
+| `400 "Recording is longer than the 60s limit"` | clip over the cap, measured from the file | shorten the recording; the request's `durationSeconds` is not what is checked |
 | CloudFront 504 on big photos | model call exceeded the 60 s origin timeout | retry with a smaller photo; consider a lighter model for dev |
 
 ## Step 7 — hand the contract to the client
@@ -132,8 +141,13 @@ no repo access needed. Pass that file to the mobile-app agent.
 ## Cost controls in place
 
 - Cognito auth on every AI route (no anonymous calls).
-- Shared per-user daily quota across the three endpoints
+- Shared per-user daily quota across the reasoning endpoints
   (`PLANTS_AI_DAILY_LIMIT`, default 20/day) — the 429 path.
+- A separate allowance for `/v2/ai/transcribe`, metered in seconds of audio
+  (`PLANTS_AI_TRANSCRIBE_DAILY_SECONDS`, default 900 = 15 min/user/day), plus a
+  60 s cap per clip and a 4 MB payload cap. Seconds are measured from the audio
+  container rather than taken from the request, and refunded when the recogniser
+  fails.
 - `PLANTS_AI_MAX_OUTPUT_TOKENS` ceiling per call.
 - Token usage + latency logged per call (`Plants AI call completed`) for
   spend monitoring in CloudWatch.

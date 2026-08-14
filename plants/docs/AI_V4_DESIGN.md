@@ -409,6 +409,81 @@ non-English `locale` — the mirror image of the two leaks already seen.
 
 ---
 
+### 2.18 Voice transcription (F6): two stages, and a separate meter
+
+The request was "LLM-based transcription". That cannot be one model call —
+**no chat model in this stack accepts audio input**. The documented modalities are
+text, images and files; there is no audio content block. So F6 is two stages, and
+only the second is a language model:
+
+| Stage | Job | Why |
+|---|---|---|
+| 1. Speech-to-text | audio → raw text | A dedicated recogniser. Not optional, and not the chat model. |
+| 2. LLM rewrite | raw text → clean description | Where the value is: repairing mis-heard botanical names, dropping filler, keeping intent. |
+
+Stage 2 earns its place because generic recognisers mangle exactly the vocabulary
+this app runs on — "monstera deliciosa", "photinia Red Robin", "Delosperma" — and
+a wrong plant name is worse than no name: it propagates into an identify call and
+from there into stored care data.
+
+**Engine: OpenAI transcription, not Amazon Transcribe.** The brief recommended
+Transcribe on the grounds that it adds no new vendor. That reasoning inverts here:
+this service already holds an OpenAI key in Secrets Manager and talks to nothing
+else, so Transcribe would be the new vendor, the new IAM surface and a second
+streaming client to maintain. The OpenAI endpoint takes the audio in the request
+body — no S3 round trip, which was the brief's actual hard constraint — and its
+`prompt` parameter carries the plant vocabulary that a custom vocabulary would
+have carried on Transcribe. `PLANTS_AI_STT_MODEL` makes the engine a config
+change, and the contract does not depend on it.
+
+**The rewrite is constrained three ways, because it edits the user's own words.**
+The app has just removed every fabricated-data path it had, and quoted speech is
+the worst place to reintroduce one:
+
+1. the prompt forbids addition and says explicitly that an *unchanged* transcript
+   is a good outcome;
+2. the schema forces every word-level change to be declared as a `{from, to}`
+   pair, so a wholesale rewrite has to be deliberate rather than drift (the pairs
+   are logged, not returned — that is where prompt regressions show up first);
+3. the output is measured against the input and **discarded** when it has grown
+   beyond a plausible repair. The verbatim transcript is always a safe answer.
+
+Stage 2 is also non-fatal. If the rewrite fails, the verbatim transcript is
+returned with `outcome: "transcribed"` rather than a 502 — we already have the
+user's words, and the client puts them in an editable field anyway.
+
+**Duration is measured, not taken from the request.** The allowance is spent in
+seconds, so `durationSeconds` from the client is a hint and nothing more; the real
+length is read out of the container (MP4 `mvhd`, WebM `Segment.Info.Duration`).
+That is a header read, not a decode. The one gap: WebM written by a browser
+recorder sometimes carries no duration at all, and there the charge falls back to
+a byte-length estimate floored by the client's claim — logged as
+`Audio duration estimated from byte length`, and bounded by the 4 MB payload cap.
+
+**Quota: its own meter, in seconds.** Transcription does not consume the shared
+20-calls-a-day pool. It is a *precursor* to an identify or suggest call that
+already costs a unit, so charging it too would make one user action cost two and
+force the capture UI's "Uses 1 AI check" to become "Uses 2" — pricing voice input
+as a luxury for no good reason. 900 s/user/day is roughly 45 dictated
+descriptions: far beyond real use, tight enough to bound a runaway client.
+Counting seconds rather than calls is what makes the cheap thing cheap — a 3 s
+"monstera" costs 3, not a whole call — and it made
+`checkAndIncrementQuota(..., amount)` necessary, still one atomic conditional
+update. Seconds are refunded when the recogniser itself fails; a refusal is not
+refunded, because the engine did the work and rejected the audio.
+
+**The audio is never persisted.** It exists as a request buffer and is dropped
+when the response is written; logs carry byte and character counts, never the
+recording or the transcript. Retaining voice data for accuracy work would need its
+own consent story — it is not something to acquire as a side effect.
+
+**A rejected alternative:** accepting audio directly on `/v2/ai/identify` and
+transcribing inline. Declined for the same reason the correction UI exists at all
+— the user must see and fix a mis-heard plant name *before* it is spent on an
+identify call, and a separate endpoint keeps the quota story legible.
+
+---
+
 ## 3. Fields added because they would otherwise force a migration
 
 `plantType`, `lifecycle`, `foliageRetention` (the user's own example prompt said
@@ -465,3 +540,12 @@ v4 spends its breaking change on. Future additions should stay nullable.
 3. **Empty outcomes.** A rising rate of `uncertain` may mean photo quality guidance
    is not reaching users. A rising rate of `no_matches` means constraint UX needs
    softening.
+4. **Transcript rewrites being discarded.** `Transcript repaired` logs
+   `rewriteRejected: true` when stage 2 returned something too long to be a
+   repair. A trickle is the guard working; a rising rate means the rewrite prompt
+   has started composing rather than correcting, and that is the one place in the
+   product where a model could put words in the user's mouth.
+5. **Estimated audio durations.** `Audio duration estimated from byte length`
+   means a container arrived with no duration in it, so the seconds charged are
+   approximate. Rare on mobile (MP4 always carries `mvhd`); if it becomes common
+   on web, the client should be sending a container that states its length.

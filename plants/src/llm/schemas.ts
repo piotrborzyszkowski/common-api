@@ -429,3 +429,24 @@ export const CARE_PLAN_SCHEMA: Schema = strictObject({
     }),
   ),
 });
+
+// ─────────────────────────── Transcription (F6) ──────────────────────────────
+
+/**
+ * Stage 2 of /v2/ai/transcribe: a REWRITE of the speech-to-text output, never a
+ * generation. The schema is shaped to make invention awkward:
+ *
+ *   - `corrections` forces every change to be named as a from → to pair, so a
+ *     rewritten sentence has to be justified word by word (they are logged, not
+ *     returned — they exist to make prompt drift visible in the logs);
+ *   - `usable` is how the model rejects noise, instead of inventing a plausible
+ *     sentence to fill the field;
+ *   - `guidance` is the only string the model may author freely, and it is UI
+ *     copy about the recording, never words attributed to the user.
+ */
+export const TRANSCRIBE_NORMALIZE_SCHEMA: Schema = strictObject({
+  transcript: nullableStr,
+  usable: bool,
+  guidance: nullableStr,
+  corrections: arrayOf(strictObject({ from: str, to: str })),
+});

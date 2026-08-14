@@ -14,6 +14,7 @@ under the `/plants/*` prefix.
 | Plants | `POST/GET /v2/plants`, `GET/PATCH /v2/plants/:id`, `POST /v2/plants/:id/mark-planted` |
 | Species | `GET /v2/species`, `GET /v2/species/:id` (public catalog) |
 | AI (F1–F5) | `POST /v2/ai/identify`, `POST /v2/ai/suggest`, `POST /v2/ai/plant-profile`, `POST /v2/ai/interpret-location`, `POST /v2/ai/care-plan` |
+| AI (F6) | `POST /v2/ai/transcribe` — voice note → editable text; metered separately, in seconds of audio |
 | AI (legacy) | `POST /v2/plants/:id/analyze`, `POST /v2/plants/:id/analysis/decision` |
 
 ## Documentation
@@ -55,6 +56,11 @@ under the `/plants/*` prefix.
   undecodable photo costs a 400 rather than a daily call. A 4032x3024 phone
   photo drops ~88% in bytes at the default 2048 edge, which is the main
   per-call cost lever since vision models bill by image tiles.
+- `src/services/audioService.ts` — decodes `audioBase64` and measures the clip
+  by reading the container header (MP4 `mvhd`, WebM `Segment.Info.Duration`).
+  The transcription allowance is spent in seconds, so the client's
+  `durationSeconds` is a hint and the file is the source of truth. Runs before
+  the quota gate: undecodable audio costs a 400, not part of the allowance.
 - `src/services/openAiSecret.ts` — resolves the OpenAI key from AWS Secrets
   Manager via the task role (10-min cache), falling back to env for local dev.
 
@@ -79,6 +85,11 @@ AI (`src/config/ai.ts`):
 | `PLANTS_AI_MAX_PHOTO_B64_BYTES` | 10 MB | max accepted photo payload |
 | `PLANTS_AI_MAX_IMAGE_EDGE` | `2048` | photos are downsized to fit this box before the model call (clamped 256–4096) |
 | `PLANTS_AI_IMAGE_QUALITY` | `80` | JPEG quality when re-encoding a downsized photo (clamped 40–100) |
+| `PLANTS_AI_STT_MODEL` | `gpt-4o-mini-transcribe` | speech-to-text model for `/v2/ai/transcribe` (stage 1) |
+| `PLANTS_AI_TRANSCRIBE_NORMALIZE_MODEL` | `PLANTS_AI_MODEL` | model for the stage-2 transcript repair |
+| `PLANTS_AI_TRANSCRIBE_DAILY_SECONDS` | `900` | per-user daily transcription allowance, in **seconds of audio** (separate from `PLANTS_AI_DAILY_LIMIT`) |
+| `PLANTS_AI_MAX_AUDIO_SECONDS` | `60` | longest accepted clip; measured from the container, not from the request |
+| `PLANTS_AI_MAX_AUDIO_B64_BYTES` | 4 MB | max accepted audio payload |
 | `AI_ANALYSIS_DAILY_LIMIT` | `10` | legacy analyze-flow quota |
 
 ## Development
