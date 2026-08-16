@@ -62,7 +62,7 @@ export function loadAiConfig(): PlantsAiConfig {
 
   cached = {
     provider: (process.env.PLANTS_AI_PROVIDER as PlantsAiConfig['provider']) || defaultProvider,
-    model: process.env.PLANTS_AI_MODEL || 'gpt-5.4-mini',
+    model: process.env.PLANTS_AI_MODEL || 'gpt-5.6-luna',
     baseUrl: process.env.PLANTS_AI_BASE_URL,
     apiKey: process.env.PLANTS_AI_API_KEY || process.env.OPENAI_API_KEY,
     apiKeySecretId: process.env.PLANTS_AI_API_KEY_SECRET_ID,

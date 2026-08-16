@@ -69,7 +69,7 @@ AI (`src/config/ai.ts`):
 | Env | Default | Meaning |
 |---|---|---|
 | `PLANTS_AI_PROVIDER` | `openai` (`mock` under test) | provider selection |
-| `PLANTS_AI_MODEL` | `gpt-5.4-mini` | OpenAI-compatible model id (vision + structured outputs) |
+| `PLANTS_AI_MODEL` | `gpt-5.6-luna` | OpenAI-compatible model id (vision + structured outputs) |
 | `PLANTS_AI_API_KEY_SECRET_ID` | — | Secrets Manager secret (deployed) |
 | `PLANTS_AI_API_KEY` / `OPENAI_API_KEY` | — | local-dev key fallback |
 | `PLANTS_AI_REASONING_EFFORT` | `low` | reasoning effort for gpt-5.x models |

@@ -8,7 +8,7 @@
  *
  * Providers:
  *   - 'openai' : any OpenAI-compatible chat-completions endpoint with JSON mode.
- *                Defaults to the cheap gpt-5.4-nano model.
+ *                Defaults to the cheap gpt-5.6-luna model.
  *   - 'mock'   : deterministic, network-free provider for tests/local. Derives a
  *                stable set of suggestions from the request so behavior is
  *                assertable (and scriptable via setMockSuggestions).

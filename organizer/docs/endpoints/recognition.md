@@ -36,11 +36,11 @@ Max upload size is `ORGANIZER_MAX_UPLOAD_BYTES` (default 10 MB).
   },
   "telemetry": {
     "provider": "openai",
-    "model": "gpt-5.4-nano",
+    "model": "gpt-5.6-luna",
     "promptTokens": 1234,
     "completionTokens": 56,
     "totalTokens": 1290,
-    "estimatedCostUsd": 0.00009,
+    "estimatedCostUsd": 0.00031,
     "latencyMs": 740,
     "certainty": 0.82,
     "fallback": false,
