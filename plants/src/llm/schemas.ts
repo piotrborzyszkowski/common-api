@@ -14,6 +14,7 @@
  * filtering are stamped/decided server-side. A field the model cannot emit is a
  * field it cannot get wrong.
  */
+import { CARE_ACTIVITY_VALUES, CARE_VARIANT_VALUES } from './careActivities';
 
 // ──────────────────────────── Schema helpers ────────────────────────────
 
@@ -413,18 +414,30 @@ export const INTERPRET_LOCATION_SCHEMA: Schema = strictObject({
 
 // ─────────────────────────────── Care plan ───────────────────────────────────
 
+/**
+ * Note what the model is NOT asked for here: `category`, which is derived from
+ * `activity` server-side. Two fields the model picks independently can disagree;
+ * one it cannot emit cannot be wrong.
+ *
+ * `variant`'s legal values depend on `activity`, which strict structured outputs
+ * cannot express — the enum is the flat union of every variant and the pairing
+ * is checked in clampCarePlanReminder.
+ */
 export const CARE_PLAN_SCHEMA: Schema = strictObject({
   plan_summary: str,
   reminders: arrayOf(
     strictObject({
-      category: enumOf('watering', 'fertilizing', 'pruning', 'winter_maintenance', 'other'),
+      activity: enumOf(...CARE_ACTIVITY_VALUES),
+      variant: nullableEnumOf(...CARE_VARIANT_VALUES),
       short_name: str,
       description: str,
       pattern_type: enumOf('EVERY_N_WEEKS', 'TIMES_PER_WEEK'),
       every_n_weeks: nullableInt,
       times_per_week: nullableInt,
-      start_month_day: str,
-      end_month_day: str,
+      anchor: enumOf('calendar', 'planted_at'),
+      start_month_day: nullableStr,
+      end_month_day: nullableStr,
+      duration_weeks: nullableInt,
       time_of_day: str,
     }),
   ),

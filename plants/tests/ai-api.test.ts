@@ -40,6 +40,7 @@ import app from '../src/app';
 import * as dynamo from '../src/services/dynamoService';
 import { resetAiConfig } from '../src/config/ai';
 import { resetAiService, setMockAiScript } from '../src/services/aiService';
+import { categoryForActivity, isCareActivity } from '../src/llm/careActivities';
 
 const TOKEN = 'valid-token-user-1';
 const quotaMock = dynamo.checkAndIncrementQuota as jest.Mock;
@@ -674,7 +675,39 @@ describe('POST /v2/ai/care-plan (F3)', () => {
     expect(res.body.reminders.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('clamps dangerous cadences from the model before responding', async () => {
+  it('returns an activity and a derived category on every reminder', async () => {
+    const res = await request(app)
+      .post('/v2/ai/care-plan')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ plant: { name: 'Lavender' }, conditions: OUTDOOR, locale: 'pl' });
+
+    expect(res.status).toBe(200);
+    for (const reminder of res.body.reminders) {
+      // The activity is what the client keys its localized title off, so it must
+      // be present regardless of locale — unlike short_name, which is prose.
+      expect(isCareActivity(reminder.activity)).toBe(true);
+      expect(reminder.category).toBe(categoryForActivity(reminder.activity));
+      expect(typeof reminder.short_name).toBe('string');
+    }
+  });
+
+  it('anchors the establishment reminder to plantedAt, not to a season', async () => {
+    const res = await request(app)
+      .post('/v2/ai/care-plan')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ plant: { name: 'Lavender', plantedAt: '2026-04-12' } });
+
+    expect(res.status).toBe(200);
+    const establishment = res.body.reminders.find(
+      (r: { activity: string }) => r.activity === 'water_establishment',
+    );
+    expect(establishment.anchor).toBe('planted_at');
+    expect(establishment.duration_weeks).toBeGreaterThanOrEqual(1);
+    expect(establishment.start_month_day).toBeNull();
+    expect(establishment.end_month_day).toBeNull();
+  });
+
+  it('clamps dangerous cadences and repairs the vocabulary before responding', async () => {
     setMockAiScript([
       {
         kind: 'result',
@@ -682,25 +715,33 @@ describe('POST /v2/ai/care-plan (F3)', () => {
           plan_summary: 'Plan with cadences the client must never see raw.',
           reminders: [
             {
-              category: 'watering',
+              activity: 'water',
+              variant: 'coppice', // a real variant, but not one watering can take
+              category: 'pruning', // contradicts the activity; must be re-derived
               short_name: 'Water',
               description: 'Water it.',
               pattern_type: 'EVERY_N_WEEKS',
               every_n_weeks: 0, // would freeze the client's occurrence generator
               times_per_week: 5, // wrong field for this pattern
+              anchor: 'calendar',
               start_month_day: '01-01',
               end_month_day: '12-31',
+              duration_weeks: 4, // wrong scheme for a calendar window
               time_of_day: '09:00',
             },
             {
+              activity: 'fertilize',
+              variant: 'high_potash',
               category: 'fertilizing',
               short_name: 'Feed',
               description: 'Feed it.',
               pattern_type: 'TIMES_PER_WEEK',
               every_n_weeks: 2,
               times_per_week: 9, // above the 1-7 range
+              anchor: 'calendar',
               start_month_day: '03-01',
               end_month_day: '09-30',
+              duration_weeks: null,
               time_of_day: 'morning', // malformed
             },
           ],
@@ -717,9 +758,13 @@ describe('POST /v2/ai/care-plan (F3)', () => {
     const [watering, feeding] = res.body.reminders;
     expect(watering.every_n_weeks).toBe(1);
     expect(watering.times_per_week).toBeNull();
+    expect(watering.category).toBe('watering');
+    expect(watering.variant).toBeNull();
+    expect(watering.duration_weeks).toBeNull();
     expect(feeding.times_per_week).toBe(7);
     expect(feeding.every_n_weeks).toBeNull();
     expect(feeding.time_of_day).toBe('09:00');
+    expect(feeding.variant).toBe('high_potash');
   });
 });
 

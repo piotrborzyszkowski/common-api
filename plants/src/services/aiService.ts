@@ -42,6 +42,12 @@ import {
   SUGGEST_SYSTEM_PROMPT,
 } from '../llm/prompts';
 import {
+  CareActivity,
+  categoryForActivity,
+  isCareActivity,
+  isVariantOf,
+} from '../llm/careActivities';
+import {
   CarePlanInput,
   CarePlanReminder,
   CarePlanResponse,
@@ -88,6 +94,25 @@ export class AiUpstreamError extends Error {
 
 // ──────────────────────── Care-plan post-processing ──────────────────────────
 
+/** Longest legal day per month; Feb takes 29 because the window recurs yearly. */
+const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/** "MM-DD" with a real month and a day that month actually has. */
+function isMonthDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{2}-\d{2}$/.test(value)) return false;
+  const month = Number(value.slice(0, 2));
+  const day = Number(value.slice(3, 5));
+  return month >= 1 && month <= 12 && day >= 1 && day <= DAYS_IN_MONTH[month - 1];
+}
+
+/**
+ * Establishment window used when the model asks for a plantedAt-anchored
+ * reminder but gives no usable duration. Dropping the reminder would silently
+ * lose the one job a newly planted specimen most needs; 12 weeks is the common
+ * default for the first season's extra watering.
+ */
+const DEFAULT_ESTABLISHMENT_WEEKS = 12;
+
 /**
  * Enforces the CRITICAL cadence rule: the client generates reminder occurrences
  * by advancing a date cursor by the interval, so a non-positive step
@@ -96,9 +121,24 @@ export class AiUpstreamError extends Error {
  *   every_n_weeks  = max(1, floor(n))            when EVERY_N_WEEKS
  *   times_per_week = min(7, max(1, floor(n)))    when TIMES_PER_WEEK
  * and null out the field not used by the chosen pattern_type.
+ *
+ * It also settles the three vocabulary invariants the schema cannot express:
+ * `category` is DERIVED from `activity` rather than taken from the model, a
+ * `variant` that is not legal for its activity is dropped rather than passed on,
+ * and exactly one of the two dating schemes is populated — a calendar window has
+ * both month-days and no duration, a planted_at window the reverse. Clients
+ * branch on `anchor`, so a reminder carrying both or neither is unschedulable.
  */
 export function clampCarePlanReminder(reminder: CarePlanReminder): CarePlanReminder {
   const out = { ...reminder };
+
+  // An unrecognised activity means a model that ignored the enum; "other" is the
+  // designed home for that, and short_name is what the client falls back to.
+  const activity: CareActivity = isCareActivity(out.activity) ? out.activity : 'other';
+  out.activity = activity;
+  out.variant = isVariantOf(activity, out.variant) ? out.variant : null;
+  out.category = categoryForActivity(activity);
+
   if (out.pattern_type === 'TIMES_PER_WEEK') {
     const raw =
       typeof out.times_per_week === 'number' && Number.isFinite(out.times_per_week)
@@ -114,6 +154,24 @@ export function clampCarePlanReminder(reminder: CarePlanReminder): CarePlanRemin
     out.every_n_weeks = Math.max(1, Math.floor(raw));
     out.times_per_week = null;
   }
+
+  if (out.anchor === 'planted_at') {
+    const raw =
+      typeof out.duration_weeks === 'number' && Number.isFinite(out.duration_weeks)
+        ? Math.floor(out.duration_weeks)
+        : 0;
+    out.duration_weeks = raw >= 1 ? raw : DEFAULT_ESTABLISHMENT_WEEKS;
+    out.start_month_day = null;
+    out.end_month_day = null;
+  } else {
+    // Anything that is not exactly "planted_at" is a calendar window, so an
+    // unknown anchor degrades to the safe scheme rather than to nothing.
+    out.anchor = 'calendar';
+    out.start_month_day = isMonthDay(out.start_month_day) ? out.start_month_day : '01-01';
+    out.end_month_day = isMonthDay(out.end_month_day) ? out.end_month_day : '12-31';
+    out.duration_weeks = null;
+  }
+
   if (!out.time_of_day || !/^\d{2}:\d{2}$/.test(out.time_of_day)) {
     out.time_of_day = '09:00';
   }
@@ -627,29 +685,53 @@ function mockInterpret(input: InterpretLocationInput): unknown {
 function mockCarePlan(): CarePlanResponse {
   return {
     plan_summary:
-      'Scheduled fortnightly watering through the growing season and a single post-flowering ' +
-      'trim. Hemisphere was not provided, so a northern-hemisphere window is assumed.',
+      'Scheduled fortnightly watering through the growing season, extra water while the plant ' +
+      'roots in, and a single post-flowering trim. Hemisphere was not provided, so a ' +
+      'northern-hemisphere window is assumed.',
     reminders: [
       {
+        activity: 'water',
+        variant: 'soak_and_dry',
         category: 'watering',
         short_name: 'Water',
         description: 'Water deeply only once the soil has dried out; never leave it waterlogged.',
         pattern_type: 'EVERY_N_WEEKS',
         every_n_weeks: 2,
         times_per_week: null,
+        anchor: 'calendar',
         start_month_day: '04-01',
         end_month_day: '09-30',
+        duration_weeks: null,
         time_of_day: '09:00',
       },
       {
+        activity: 'water_establishment',
+        variant: 'soak_and_dry',
+        category: 'watering',
+        short_name: 'Water while establishing',
+        description: 'Keep the rootball damp twice a week until the roots reach the surrounding soil.',
+        pattern_type: 'TIMES_PER_WEEK',
+        every_n_weeks: null,
+        times_per_week: 2,
+        anchor: 'planted_at',
+        start_month_day: null,
+        end_month_day: null,
+        duration_weeks: 12,
+        time_of_day: '09:00',
+      },
+      {
+        activity: 'prune',
+        variant: 'maintenance',
         category: 'pruning',
         short_name: 'Trim after flowering',
         description: 'Trim by about a third once flowers fade; avoid cutting into old wood.',
         pattern_type: 'EVERY_N_WEEKS',
         every_n_weeks: 52,
         times_per_week: null,
+        anchor: 'calendar',
         start_month_day: '08-01',
         end_month_day: '08-31',
+        duration_weeks: null,
         time_of_day: '09:00',
       },
     ],

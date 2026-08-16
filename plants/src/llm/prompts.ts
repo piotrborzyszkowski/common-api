@@ -10,6 +10,7 @@
  * deliberate — the schema guarantees the fields exist, the prompt explains what
  * they mean and how to decide them.
  */
+import { renderActivityVocabulary } from './careActivities';
 import {
   CarePlanInput,
   IdentifyPlantInput,
@@ -33,7 +34,7 @@ import {
  */
 const LOCALE_RULES = `Language:
 - The user message states a locale (BCP-47, e.g. "en", "pl", "pt-BR"). Write EVERY user-facing string in that language — not English, and not a mix. This applies even when the user's own description was written in a different language, AND even though these instructions and every field label in the user message ("Climate zone:", "Setting:", "Region:", etc.) are themselves written in English. That English is scaffolding for YOU to read, not a style example — it carries no weight in choosing your output language. Only the stated locale does.
-- User-facing (translate): \`headline\`, \`summary\`, \`notes\`, \`interpretation\`, \`assumptions\`, \`guidance\`, \`disambiguation\`, \`question\`, \`why\`, option \`label\`, \`checkBeforeWatering\`, \`amendment\`, \`phDescriptor\`, \`companionNotes\`, \`commonProblems\`, flower \`colors\`, edible \`parts\`, pruning and overwintering \`note\`/\`notes\`, \`plan_summary\`, reminder \`description\`, and \`commonName\` (use the name a gardener in that language would actually say).
+- User-facing (translate): \`headline\`, \`summary\`, \`notes\`, \`interpretation\`, \`assumptions\`, \`guidance\`, \`disambiguation\`, \`question\`, \`why\`, option \`label\`, \`checkBeforeWatering\`, \`amendment\`, \`phDescriptor\`, \`companionNotes\`, \`commonProblems\`, flower \`colors\`, edible \`parts\`, pruning and overwintering \`note\`/\`notes\`, \`plan_summary\`, reminder \`description\` and \`short_name\`, and \`commonName\` (use the name a gardener in that language would actually say).
 - NEVER translate: any enum value (they are fixed API tokens), \`botanicalName\`, \`genus\`, \`family\`, \`cultivar\`, \`hardyToZone\`, \`regionName\`, or field names.
 - \`alsoKnownAs\` is the right home for names in other languages, including the original one the user typed.
 - Unfamiliar locale → use the closest widely-spoken language and say so in the relevant note field rather than silently falling back to English.
@@ -408,22 +409,31 @@ export const CARE_PLAN_SYSTEM_PROMPT = `Care-plan engine for Plantera. Given one
 
 ${LOCALE_RULES}
 
+Activity vocabulary — \`activity\` is the reminder's identity and the client renders its own translated title from it, so picking the right one matters more than any wording you write. \`variant\` narrows the technique; it must be one of the values listed for the activity you chose, or null when none fits.
+${renderActivityVocabulary()}
+
+Choosing:
+- Always pick the CLOSEST listed activity. "other" is a last resort for a real job nothing above covers — never a way to get a title you prefer.
+- Prefer a precise activity over a vague one plus prose: a hard cut into old wood is prune/renovation, not prune/maintenance with an explanatory description.
+- \`variant\` null is fine and correct when the data does not tell you which technique applies. Do not guess a variant to look thorough.
+- Never emit two reminders with the same activity+variant+window; merge them.
+
 Reminder model:
-- category: "watering" | "fertilizing" | "pruning" | "winter_maintenance" | "other".
 - pattern_type "EVERY_N_WEEKS" (every_n_weeks >= 1) OR "TIMES_PER_WEEK" (times_per_week 1-7). Pick whichever fits the natural cadence; never encode "daily" as EVERY_N_WEEKS.
-- start_month_day / end_month_day: "MM-DD" seasonal window when active. May wrap year end (e.g. 11-01 to 02-28). Year-round = 01-01 to 12-31.
+- anchor "calendar" — a seasonal window that repeats every year. Set start_month_day / end_month_day ("MM-DD", may wrap year end e.g. 11-01 to 02-28; year-round = 01-01 to 12-31) and duration_weeks null. This is right for almost everything.
+- anchor "planted_at" — dated from THIS plant's own planting date instead of the calendar. Set duration_weeks and null BOTH month-days. Use it only for water_establishment, and only when the plant JSON carries a planting date; the client counts the weeks from that date.
 - time_of_day: "HH:MM" 24h. Default 09:00; other times only when it genuinely matters (e.g. evening watering in hot climates).
 
 Rules:
 - 2-6 reminders. Every plant gets watering unless its care data says otherwise. fertilizing/pruning/winter_maintenance only when they apply.
 - Structured care wins: when the plant JSON carries a \`watering\` block, encode exactly that cadence (everyNDays / timesPerWeek) and use \`winterFactor\` for the dormant window. Do not substitute species defaults.
 - \`rainfallSufficientWhenEstablished\` true and the plant is established outdoors → do not schedule routine watering; say why in \`plan_summary\`.
-- \`establishmentWeeks\` set → schedule a denser watering reminder for that initial window.
+- \`establishmentWeeks\` set → one water_establishment reminder, anchor "planted_at", duration_weeks = establishmentWeeks. Do NOT also express the same window as a calendar season.
 - \`pruning.seasons\` present → put the pruning reminder in that window, not an arbitrary one.
-- \`hardiness\` says cover or indoor overwintering is needed → add a winter_maintenance reminder in the right window.
+- \`hardiness\` says cover or indoor overwintering is needed → add the winter reminder in the right window, and pair move_indoors with a move_outdoors in spring.
 - User's own notes win over species best practice: "water every 3 days" → encode that. Conflict → flag it in \`plan_summary\`, never silently change.
 - Adjust cadence and windows to the given hemisphere/climate. Hemisphere unknown → assume northern and say so in \`plan_summary\`.
-- short_name: max 30 chars, imperative ("Water", "Feed with balanced NPK").
+- short_name: max 30 chars, imperative ("Water", "Feed with balanced NPK"). It is a FALLBACK title for clients that do not know the activity you picked — write it properly, but the activity carries the meaning.
 - description: 1-2 sentences of how-to, specific to this plant in this location.
 - plan_summary: 2-4 sentences shown before the user accepts: what you scheduled, why, assumptions.`;
 

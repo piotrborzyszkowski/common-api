@@ -18,6 +18,9 @@
  *   - conditional blocks are null unless their precondition holds
  *     (hardiness needs outdoor + perennial, indoor light needs indoor, ...).
  */
+import type { CareActivity, CareVariant } from './careActivities';
+
+export type { CareActivity, CareVariant };
 
 // ════════════════════════════ Shared vocabulary ════════════════════════════
 
@@ -638,6 +641,17 @@ export type ReminderCategory =
 export type ReminderPatternType = 'EVERY_N_WEEKS' | 'TIMES_PER_WEEK';
 
 /**
+ * How a reminder's active window is dated.
+ *
+ * "calendar" is a seasonal MM-DD window — the same dates every year, which is
+ * what almost every gardening job is. "planted_at" is dated from THIS plant's
+ * own planting date and runs for `duration_weeks`; establishment watering is the
+ * case that needs it, and it is unexpressible as a season, which is why clients
+ * previously had to build that one reminder themselves in hardcoded English.
+ */
+export type ReminderAnchor = 'calendar' | 'planted_at';
+
+/**
  * Maps onto the client's CreateReminderInput (the client injects
  * plant_id/plant_name).
  *
@@ -647,14 +661,27 @@ export type ReminderPatternType = 'EVERY_N_WEEKS' | 'TIMES_PER_WEEK';
  * clamps after parsing — see clampCarePlanReminder in services/aiService.
  */
 export interface CarePlanReminder {
+  /** WHAT the job is — the client's localized title comes from this. */
+  activity: CareActivity;
+  /** Which technique/material, or null. Legality depends on `activity`. */
+  variant: CareVariant | null;
+  /** Derived from `activity` server-side; the model does not emit it. */
   category: ReminderCategory;
+  /**
+   * Human-readable title in the request locale. NOT the primary title any more:
+   * clients render their own catalogue keyed by `activity` (+ `variant`) and use
+   * this only when they meet an activity they do not know — a value added to the
+   * vocabulary after that build shipped — or when `activity` is "other".
+   */
   short_name: string; // imperative, <= 30 chars
   description: string;
   pattern_type: ReminderPatternType;
   every_n_weeks: number | null; // set when EVERY_N_WEEKS, >= 1
   times_per_week: number | null; // set when TIMES_PER_WEEK, 1-7
-  start_month_day: string; // "MM-DD"
-  end_month_day: string; // "MM-DD", may wrap year-end
+  anchor: ReminderAnchor;
+  start_month_day: string | null; // "MM-DD"; set iff anchor "calendar"
+  end_month_day: string | null; // "MM-DD", may wrap year-end; set iff "calendar"
+  duration_weeks: number | null; // weeks from plantedAt; set iff anchor "planted_at"
   time_of_day: string; // "HH:MM" 24h, default "09:00"
 }
 

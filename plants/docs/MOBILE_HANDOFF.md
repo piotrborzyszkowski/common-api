@@ -453,6 +453,27 @@ quota. List results are per-request; don't cache them.
   `rainfallSufficientWhenEstablished` (an established hardy shrub outdoors needs no
   routine watering at all — don't schedule one).
 
+### Reminder titles come from an enum — see `AI_API.md` §11.1
+
+Every care-plan reminder carries `activity` (a closed vocabulary: `water`,
+`prune`, `fertilize`, `move_indoors`, …) plus an optional `variant` naming the
+technique (`prune/renovation` vs `prune/shear`). **Render the reminder title from
+your own localized string table keyed by `activity`**, not from `short_name`.
+
+That makes titles deterministic in the user's language and identical across
+plants, instead of prose the model re-invents per call. `short_name` stays in the
+response as a fallback for `activity: "other"` and for values added to the
+vocabulary after your build shipped — treat an unknown `activity` as `"other"`
+rather than dropping the reminder. `category` is derived server-side from
+`activity`, so it is safe to group and filter on.
+
+Reminders are dated two ways and you must branch on `anchor`: `"calendar"` gives
+the usual seasonal `start_month_day`/`end_month_day`, while `"planted_at"` gives
+`duration_weeks` counted from the plant's own `plantedAt` (§11.2). The second
+exists so the **server** can own the establishment reminder — send `plantedAt`
+inside `plant`, delete any client-built establishment reminder, and the duplicate
+goes away.
+
 ### Recommended chaining
 
 Identify or suggest → user picks → `plant-profile` with that candidate's
@@ -497,6 +518,14 @@ identical.
 - [ ] `outcome` handled as a 200 state: `uncertain` / `no_plant_detected` /
       `no_matches` each render `guidance`, never an error toast.
 - [ ] Icons, filters and reminders derived from enums only — there is no prose left.
+- [ ] Reminder titles rendered from a localized table keyed on `activity`
+      (+ `variant` where it is worth distinguishing), **not** from `short_name`.
+- [ ] Unknown `activity` → treat as `"other"` and render `short_name`; never drop
+      the reminder.
+- [ ] `anchor` branched on: `"calendar"` uses the month-days, `"planted_at"` counts
+      `duration_weeks` from the plant's `plantedAt`.
+- [ ] `plantedAt` sent inside `plant` on `care-plan`, and the client-built
+      establishment reminder removed — the server owns that one now.
 - [ ] `certainty` vs `match` — read the one your endpoint populates.
 - [ ] Null-safe rendering of `hardiness`, `flowering`, `pruning`, `edible`,
       `container.minPot`; `hardiness: null` means unknown, not "not hardy".

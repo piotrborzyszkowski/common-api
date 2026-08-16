@@ -407,6 +407,58 @@ training data, as the highest-risk path to test first before shipping this more
 broadly, and watch specifically for output that stays in English despite a
 non-English `locale` — the mirror image of the two leaks already seen.
 
+### 2.18 Reminder titles moved from prose to an enum (breaking)
+
+§2.14–2.17 all work the same way: they make the prompt argue harder for the right
+output language. That is the only tool available for genuinely generative text,
+and it is inherently probabilistic — §2.16 says so outright. The remaining move is
+to stop generating the text at all where it carries no information.
+
+`short_name` was the clearest case. It is the most-repeated string in the app
+(every row of the reminder list), and it encoded nothing that `category`,
+`pattern_type` and the window did not already state — "Riego semanal" is a
+rendering of structured data the client already holds. Paying a model to write it
+and then hoping for the right language was the wrong trade, so reminders now carry
+`activity`, a closed vocabulary the client renders its own localized title from.
+Titles become deterministic in the user's language, identical across plants, and
+usable as icon and grouping keys.
+
+Note what this does **not** fix: `description` and `plan_summary` are genuinely
+generative — specific to this plant in this spot — and stay prose under the same
+probabilistic guarantee. The enum shrinks the blast radius of a locale leak from
+every title on the list screen to a detail line; it does not retire §2.14–2.17.
+
+Three decisions inside it worth recording:
+
+- **`activity` + `variant`, not one flat enum.** Real horticulture distinguishes
+  a light summer tidy from a hard renovation cut into old wood, and a gardener who
+  confuses them loses the plant — but folding that into the activity list
+  (`prune_renovation`, `prune_coppice`, `prune_shear`, …) explodes it and makes
+  every client's string table combinatorial. Two axes keep the activity list
+  short enough to translate exhaustively while the variant carries the technique.
+  Variants are optional by design: a title rendered from `activity` alone is
+  always correct, so a client can adopt the axis incrementally.
+- **`short_name` retained as a fallback**, against the instinct to delete it in a
+  breaking change. The vocabulary will grow, and a mobile build has no translation
+  for a token that did not exist when it shipped. A few tokens per reminder buys
+  forward compatibility for every future addition, and it is the only renderable
+  thing when `activity` is `other`. `category` went the other way — derived from
+  `activity` server-side, on the §2.12 principle that a field the model cannot
+  emit is a field it cannot get wrong.
+- **`anchor: "planted_at"` fixes a contract gap, not a language one.** The client
+  was building its own establishment reminder in hardcoded English because
+  `start_month_day`/`end_month_day` can only express a season, and establishment
+  is "N weeks from *this* plant's planting date" (§2.8's `establishmentWeeks`).
+  Neither side could own it; both emitted one; users saw duplicates. Adding a
+  second dating scheme lets the server own it, which is the only way the reminder
+  gets localized at all.
+
+The cost is that the vocabulary is now a client contract — a rename shows up as
+untranslated titles on devices in the field. `careActivities.ts` is the single
+source of truth for schema, prompt and post-processing so the three cannot drift,
+and `careActivities.test.ts` guards that. Keep the list conservative: every
+addition is a client release before it is renderable.
+
 ---
 
 ## 3. Fields added because they would otherwise force a migration

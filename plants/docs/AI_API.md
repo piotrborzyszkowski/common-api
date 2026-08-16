@@ -76,6 +76,13 @@ Missing/invalid → `401 { "error": "..." }`. See `MOBILE_HANDOFF.md` §2.
   `"zh-Hans-CN"`), default `"en"`. Every user-visible string in the response —
   including inside nested care objects — is written in that language, even when
   the user's own input was in a different one.
+  - **`locale` is the sole authority on output language.** It overrides anything
+    inferable from the request body. Free text you send up — a plant's saved
+    `notes`, an area name, a photo caption, a voice transcript, an existing
+    reminder — is treated strictly as data, never as a style example, so a plant
+    whose notes are in Polish still produces a plan in the requested locale. This
+    is a guarantee, not a best effort; report any violation as a bug.
+  - **Absent or unrecognised** → `"en"`.
   - **Never localised:** any enum value (they are fixed API tokens),
     `botanicalName`, `genus`, `family`, `cultivar`, `hardyToZone`, `regionName`.
   - **Localised:** `headline`, `summary`, `interpretation`, `assumptions`,
@@ -803,7 +810,9 @@ Three things to handle deliberately:
   `2` half as often, **`0` = stop watering entirely** during dormancy. Treat `0` as
   *suspend the reminder*, not "every 0 days".
 - **`establishmentWeeks`** is why a newly planted shrub needs a denser schedule
-  for its first season. Schedule two phases, or at least warn.
+  for its first season. You do not have to schedule that yourself: pass the
+  profile to `/v2/ai/care-plan` and it comes back as a `water_establishment`
+  reminder anchored to the plant's `plantedAt` (§11.2).
 - **`rainfallSufficientWhenEstablished: true`** means an established outdoor
   specimen needs no routine watering in this climate — true for many hardy shrubs
   and trees. Don't create a perpetual watering reminder for those.
@@ -1086,24 +1095,104 @@ shown may not match the reminder they get.
 }
 
 interface CarePlanReminder {
-  category: "pruning" | "fertilizing" | "watering" | "winter_maintenance" | "other";
-  short_name: string;               // imperative, <= 30 chars
-  description: string;
+  activity: CareActivity;           // WHAT the job is — render your title from this
+  variant: string | null;           // which technique; legal set depends on `activity`
+  category: ReminderCategory;       // derived from `activity`, never contradicts it
+  short_name: string;               // FALLBACK title, localized prose, <= 30 chars
+  description: string;              // localized prose
   pattern_type: "EVERY_N_WEEKS" | "TIMES_PER_WEEK";
   every_n_weeks: number | null;     // set iff EVERY_N_WEEKS; integer >= 1
   times_per_week: number | null;    // set iff TIMES_PER_WEEK; integer 1-7
-  start_month_day: string;          // "MM-DD"
-  end_month_day: string;            // "MM-DD", may wrap year-end (11-01..02-28)
+  anchor: "calendar" | "planted_at";
+  start_month_day: string | null;   // "MM-DD"; set iff anchor "calendar"
+  end_month_day: string | null;     // "MM-DD", may wrap year-end (11-01..02-28)
+  duration_weeks: number | null;    // weeks from the plant's own plantedAt;
+                                    //   set iff anchor "planted_at"; integer >= 1
   time_of_day: string;              // "HH:MM" 24h, default "09:00"
 }
+
+type ReminderCategory =
+  "watering" | "fertilizing" | "pruning" | "winter_maintenance" | "other";
 ```
 
-Maps 1:1 onto the app's `CreateReminderInput` (you inject `plant_id`/`plant_name`).
+Maps onto the app's `CreateReminderInput` (you inject `plant_id`/`plant_name`).
 
-**Cadence guarantee:** clamped exactly as §9.1 — `every_n_weeks >= 1`,
-`times_per_week` in 1–7, both integers, the unused field `null`, `time_of_day`
-always valid `"HH:MM"`. Note this response has **no `schemaVersion`**; it was
-unchanged in v4.
+### 11.1 Reminder titles are an enum, not prose
+
+`activity` is the reminder's identity. **Render the title from your own localized
+string table keyed by `activity`** — do not display `short_name` when you
+recognise the activity. This is what makes reminder titles deterministic in the
+user's language instead of dependent on the model, and it is why titles are
+consistent across plants ("Water" is the same string every time, not
+`Riego semanal` on one plant and `Podlej` on another).
+
+- **`variant` is optional detail.** A title rendered from `activity` alone is
+  always correct. Add `activity.variant` keys only where the distinction is worth
+  surfacing — `prune/renovation` ("Hard prune") reads very differently from
+  `prune/shear` ("Clip the hedge"). Fall back to the `activity` string for any
+  variant you have no key for.
+- **`short_name` is the forward-compatibility fallback.** Use it only when
+  `activity` is `"other"`, or when it is a value your build does not know — the
+  vocabulary grows, and a shipped build has no translation for a token added
+  after it. It is prose in the request `locale`, so it is always renderable.
+- **`category` is derived server-side** from `activity` and is safe to group and
+  filter on. The model never picks it, so the two cannot disagree.
+
+Treat unknown `activity` values as `"other"` rather than dropping the reminder.
+
+**The vocabulary** (`category` in brackets — derived, not sent by you):
+
+| `activity` | | legal `variant` values |
+| --- | --- | --- |
+| `water` | watering | `top` · `bottom` · `soak_and_dry` · `keep_evenly_moist` |
+| `water_establishment` | watering | same as `water` |
+| `water_winter_reduced` | watering | same as `water` |
+| `raise_humidity` | watering | `mist_foliage` · `pebble_tray` · `humidifier` · `group_plants` |
+| `fertilize` | fertilizing | `balanced` · `high_nitrogen` · `high_potash` · `ericaceous` · `slow_release` · `foliar` · `organic_matter` |
+| `prune` | pruning | `formative` · `maintenance` · `renovation` · `coppice` · `pollard` · `shear` · `pinch` · `sucker_removal` · `fruit_summer` · `fruit_winter` · `cane_thinning` |
+| `deadhead` | pruning | `single_blooms` · `shear_over` |
+| `harvest` | pruning | `cut_and_come_again` · `single_harvest` · `pick_ripe` |
+| `winter_protect` | winter_maintenance | `fleece_wrap` · `mulch_crown` · `pot_insulation` · `cloche` · `move_to_shelter` · `windbreak` |
+| `move_indoors` | winter_maintenance | `dark_dormant` · `bright_cool` · `bright_warm` |
+| `move_outdoors` | winter_maintenance | `harden_off` · `direct` |
+| `repot` | other | `pot_on` · `top_dress` · `refresh_mix` · `root_prune` |
+| `mulch` | other | `bark` · `compost` · `gravel` · `straw` |
+| `divide` | other | `lift_and_split` · `remove_offsets` |
+| `inspect_pests` | other | `pests` · `disease` · `general_check` |
+| `clean_leaves` | other | `wipe` · `rinse` |
+| `support_stake` | other | `stake` · `tie_in` · `install_frame` · `check_ties` |
+| `weed` | other | — |
+| `other` | other | — (render `short_name`) |
+
+`variant` may be `null` on any activity — it means the plant data did not say
+which technique applies, not that something went wrong.
+
+### 11.2 Two ways a reminder is dated — branch on `anchor`
+
+| `anchor` | window | fields |
+| --- | --- | --- |
+| `"calendar"` | the same seasonal window every year | `start_month_day` + `end_month_day` set, `duration_weeks` null |
+| `"planted_at"` | dated from **this plant's own** `plantedAt` | `duration_weeks` set, both month-days null |
+
+`planted_at` exists for establishment care, which is not a season: it is "N weeks
+from when this particular plant went in the ground". Compute the window as
+`plantedAt … plantedAt + duration_weeks × 7 days`; if the plant has no
+`plantedAt`, fall back to the date it was added.
+
+**This means the server now owns the establishment reminder.** Stop building one
+client-side and stop hardcoding its title — it arrives as
+`activity: "water_establishment"`, `anchor: "planted_at"`, localized, and
+deduplicated against the rest of the plan. Send `plantedAt` inside `plant` so the
+server knows to emit it.
+
+**Guarantees** (all clamped server-side, on the same principle as §9.1 — the
+model is never trusted for anything the client would visibly suffer from):
+`every_n_weeks >= 1`, `times_per_week` in 1–7, both integers, the unused cadence
+field `null`; `category` always equal to the derivation of `activity`; `variant`
+always either `null` or legal for its `activity`; exactly one dating scheme
+populated per `anchor`; month-days always a real calendar date; `duration_weeks`
+an integer `>= 1`; `time_of_day` always valid `"HH:MM"`. Note this response has
+**no `schemaVersion`**; it was unchanged in v4.
 
 ---
 
