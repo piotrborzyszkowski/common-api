@@ -171,7 +171,7 @@ variable "organizer_app_keys_ssm_param" {
 variable "organizer_vision_model" {
   description = "Vision model id for organizer recognition (OpenAI-compatible)"
   type        = string
-  default     = "gpt-5.4-nano"
+  default     = "gpt-5.6-luna"
 }
 
 variable "organizer_openai_secret_name" {
@@ -183,7 +183,7 @@ variable "organizer_openai_secret_name" {
 variable "plants_ai_model" {
   description = "Model id for the plants AI endpoints (OpenAI-compatible; needs vision + structured outputs)"
   type        = string
-  default     = "gpt-5.4-mini"
+  default     = "gpt-5.6-luna"
 }
 
 variable "plants_openai_secret_name" {

@@ -10,7 +10,7 @@
 export interface VisionConfig {
   /** Provider key — selects the implementation in services/visionGateway. */
   provider: 'openai' | 'mock';
-  /** Model id passed to the provider (e.g. gpt-5.4-nano). */
+  /** Model id passed to the provider (e.g. gpt-5.6-luna). */
   model: string;
   /** Optional override for OpenAI-compatible base URLs. */
   baseUrl?: string;
@@ -68,7 +68,7 @@ export interface TaxonomyLimits {
 export interface SuggestionConfig {
   /** Provider key — 'openai' (OpenAI-compatible) or 'mock' (network-free tests). */
   provider: 'openai' | 'mock';
-  /** Text model id (e.g. gpt-5.4-nano). */
+  /** Text model id (e.g. gpt-5.6-luna). */
   model: string;
   /** Optional override for OpenAI-compatible base URLs. */
   baseUrl?: string;
@@ -226,14 +226,14 @@ export function loadConfig(): Config {
 
     vision: {
       provider: (process.env.ORGANIZER_VISION_PROVIDER as VisionConfig['provider']) || defaultProvider,
-      model: process.env.ORGANIZER_VISION_MODEL || 'gpt-5.4-nano',
+      model: process.env.ORGANIZER_VISION_MODEL || 'gpt-5.6-luna',
       baseUrl: process.env.ORGANIZER_VISION_BASE_URL,
       apiKey: process.env.ORGANIZER_VISION_API_KEY || process.env.OPENAI_API_KEY,
       apiKeySecretId: process.env.ORGANIZER_VISION_API_KEY_SECRET_ID,
       apiKeySecretJsonField:
         process.env.ORGANIZER_VISION_API_KEY_SECRET_FIELD || 'OPENAI_API_KEY',
-      inputCostPerMTok: float('ORGANIZER_VISION_INPUT_COST_PER_MTOK', 0.05),
-      outputCostPerMTok: float('ORGANIZER_VISION_OUTPUT_COST_PER_MTOK', 0.4),
+      inputCostPerMTok: float('ORGANIZER_VISION_INPUT_COST_PER_MTOK', 0.2),
+      outputCostPerMTok: float('ORGANIZER_VISION_OUTPUT_COST_PER_MTOK', 1.2),
       maxOutputTokens: int('ORGANIZER_VISION_MAX_OUTPUT_TOKENS', 300),
       reasoningEffort:
         (process.env.ORGANIZER_VISION_REASONING_EFFORT as VisionConfig['reasoningEffort']) ||
@@ -244,10 +244,10 @@ export function loadConfig(): Config {
       provider:
         (process.env.ORGANIZER_SUGGESTIONS_PROVIDER as SuggestionConfig['provider']) ||
         defaultProvider,
-      model: process.env.ORGANIZER_SUGGESTIONS_MODEL || 'gpt-5.4-nano',
+      model: process.env.ORGANIZER_SUGGESTIONS_MODEL || 'gpt-5.6-luna',
       baseUrl: process.env.ORGANIZER_SUGGESTIONS_BASE_URL || process.env.ORGANIZER_VISION_BASE_URL,
-      inputCostPerMTok: float('ORGANIZER_SUGGESTIONS_INPUT_COST_PER_MTOK', 0.05),
-      outputCostPerMTok: float('ORGANIZER_SUGGESTIONS_OUTPUT_COST_PER_MTOK', 0.4),
+      inputCostPerMTok: float('ORGANIZER_SUGGESTIONS_INPUT_COST_PER_MTOK', 0.2),
+      outputCostPerMTok: float('ORGANIZER_SUGGESTIONS_OUTPUT_COST_PER_MTOK', 1.2),
       maxOutputTokens: int('ORGANIZER_SUGGESTIONS_MAX_OUTPUT_TOKENS', 200),
       reasoningEffort:
         (process.env.ORGANIZER_SUGGESTIONS_REASONING_EFFORT as SuggestionConfig['reasoningEffort']) ||

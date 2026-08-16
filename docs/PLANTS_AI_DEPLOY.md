@@ -25,7 +25,7 @@ do that first; this guide only adds what the AI endpoints need.
 - Base stack deployed per `DEPLOY.md` (Terraform state, ECR, ECS, Cognito).
 - `aws` CLI v2 authenticated, `terraform` >= 1.5, `docker`, `jq`.
 - An OpenAI API key with access to the model you'll configure
-  (default `gpt-5.4-mini`; needs vision + structured outputs).
+  (default `gpt-5.6-luna`; needs vision + structured outputs).
 
 ## Step 1 — run the tests locally
 
@@ -44,7 +44,7 @@ Defaults live in `infra/variables.tf`:
 
 ```hcl
 # infra/terraform.tfvars — override only if you want a different model
-plants_ai_model = "gpt-5.4-mini"
+plants_ai_model = "gpt-5.6-luna"
 ```
 
 Other knobs (all optional, plain env on the plants container if you need
