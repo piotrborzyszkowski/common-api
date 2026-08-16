@@ -12,6 +12,7 @@ Companion documents:
 |---|---|
 | [`AI_API.md`](./AI_API.md) | **Full AI contract (v4).** Read it before implementing identify / suggest / plant-profile / interpret-location / care-plan. |
 | [`AI_V4_DESIGN.md`](./AI_V4_DESIGN.md) | Why the AI schema looks the way it does; rejected alternatives; deferred work. |
+| [`CARE_ACTIVITIES_HANDOFF.md`](./CARE_ACTIVITIES_HANDOFF.md) | **Breaking change to `care-plan` reminders**: titles are now an enum you render, not server prose. Migration steps, the vocabulary, a starter string catalogue. |
 | [`../../docs/USERS_API.md`](../../docs/USERS_API.md) | The future shared auth service (not deployed — see §3.5). |
 
 ---
